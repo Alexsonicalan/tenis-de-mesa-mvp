@@ -1,0 +1,351 @@
+// Lógica pura do MVP. Usada pela demonstração local e pelos testes automatizados.
+// No modo Supabase, as mesmas regras são aplicadas novamente no servidor (RPCs SQL).
+
+export const DEMO_PLAYERS = [
+  ['p01', 'Ana Clara', '1111'], ['p02', 'Bruno', '2222'], ['p03', 'Carla', '3333'],
+  ['p04', 'Diego', '4444'], ['p05', 'Eduarda', '5555'], ['p06', 'Felipe', '6666'],
+  ['p07', 'Gabriela', '7777'], ['p08', 'Henrique', '8888'], ['p09', 'Isabela', '9999'],
+  ['p10', 'João Pedro', '1010'], ['p11', 'Larissa', '1112'], ['p12', 'Miguel', '1212'],
+];
+
+// Hash apenas para não guardar o PIN em texto puro na demonstração local.
+// Não é uma proteção criptográfica; no Supabase usa-se bcrypt via pgcrypto.
+export function hashPin(pin, salt = '') {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const value = `${salt}:${pin}`;
+  for (let i = 0; i < value.length; i += 1) {
+    h1 ^= value.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 = (Math.imul(h2 ^ value.charCodeAt(i), 0x85ebca6b) >>> 0);
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function makeTable(number) {
+  return {
+    id: number,
+    number,
+    name: `Mesa ${number}`,
+    leftPlayerId: null,
+    rightPlayerId: null,
+    leftSets: 0,
+    rightSets: 0,
+    status: 'livre', // livre | aguardando | chamados | jogando
+    queue: [],
+    bothLeaveAfterDecider: false,
+    lastMessage: 'Mesa livre',
+  };
+}
+
+export function createInitialState() {
+  return {
+    version: 1,
+    club: { name: 'Clube Demonstração', slug: 'demo' },
+    settings: { queueThreshold: 2, bestOf: 3 },
+    players: DEMO_PLAYERS.map(([id, name, pin]) => ({ id, name, pinHash: hashPin(pin, id), active: true })),
+    tables: [1, 2, 3, 4].map(makeTable),
+    devices: {},
+    returnGroups: [],
+    history: [],
+    undoStack: [],
+  };
+}
+
+export function playerById(state, playerId) {
+  return state.players.find((player) => player.id === playerId) || null;
+}
+
+export function tableById(state, tableId) {
+  return state.tables.find((table) => String(table.id) === String(tableId)) || null;
+}
+
+export function tableByNumber(state, number) {
+  return state.tables.find((table) => Number(table.number) === Number(number)) || null;
+}
+
+export function activeLocation(state, playerId) {
+  for (const table of state.tables) {
+    if (table.leftPlayerId === playerId || table.rightPlayerId === playerId) {
+      return {
+        type: table.status === 'jogando' ? 'jogando' : 'chamado',
+        tableId: table.id,
+        tableNumber: table.number,
+        side: table.leftPlayerId === playerId ? 'left' : 'right',
+      };
+    }
+    const queueIndex = table.queue.indexOf(playerId);
+    if (queueIndex >= 0) {
+      return { type: 'aguardando', tableId: table.id, tableNumber: table.number, position: queueIndex + 1 };
+    }
+  }
+  return null;
+}
+
+function refreshTableStatus(table, keepPlaying = false) {
+  const occupied = [table.leftPlayerId, table.rightPlayerId].filter(Boolean).length;
+  if (keepPlaying && occupied === 2) table.status = 'jogando';
+  else if (occupied === 2) table.status = 'chamados';
+  else if (occupied === 1) table.status = 'aguardando';
+  else table.status = 'livre';
+}
+
+function fillTableFromQueue(table) {
+  while ((!table.leftPlayerId || !table.rightPlayerId) && table.queue.length > 0) {
+    const next = table.queue.shift();
+    if (!table.leftPlayerId) table.leftPlayerId = next;
+    else table.rightPlayerId = next;
+  }
+  refreshTableStatus(table);
+}
+
+function removeReturnMembership(state, playerId, exceptTableId = null) {
+  for (const group of state.returnGroups) {
+    if (!group.active || String(group.tableId) === String(exceptTableId)) continue;
+    if (group.winnerId === playerId || group.loserId === playerId) group.active = false;
+  }
+}
+
+function insertIntoQueue(state, table, playerId) {
+  const group = state.returnGroups.find((item) => item.active
+    && String(item.tableId) === String(table.id)
+    && (item.winnerId === playerId || item.loserId === playerId));
+
+  if (group && group.winnerId === playerId) {
+    const loserIndex = table.queue.indexOf(group.loserId);
+    if (loserIndex >= 0) {
+      // Atrás de todos que já esperam, mas imediatamente antes do perdedor.
+      table.queue.splice(loserIndex, 0, playerId);
+      group.active = false;
+      return;
+    }
+  }
+  table.queue.push(playerId);
+  if (group && group.loserId === playerId && table.queue.includes(group.winnerId)) group.active = false;
+}
+
+export function identifyPlayer(state, playerId, pin) {
+  const player = playerById(state, playerId);
+  if (!player || !player.active) throw new Error('Jogador não encontrado.');
+  if (!/^\d{4}$/.test(String(pin))) throw new Error('Informe o código pessoal de 4 números.');
+  if (player.pinHash !== hashPin(String(pin), player.id)) throw new Error('Código pessoal incorreto.');
+
+  const token = globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID()
+    : `demo-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  state.devices[token] = player.id;
+  return { token, player: { id: player.id, name: player.name } };
+}
+
+export function playerFromToken(state, token) {
+  const playerId = token ? state.devices[token] : null;
+  return playerId ? playerById(state, playerId) : null;
+}
+
+export function joinQueue(state, playerId, tableId, { transfer = false } = {}) {
+  const player = playerById(state, playerId);
+  const table = tableById(state, tableId);
+  if (!player) throw new Error('Jogador não encontrado.');
+  if (!table) throw new Error('Mesa não encontrada.');
+
+  const active = activeLocation(state, playerId);
+  if (active && String(active.tableId) === String(table.id)) {
+    return { ok: true, alreadyActive: true, active, message: active.type === 'aguardando'
+      ? `Você já está na fila da ${table.name}, posição ${active.position}.`
+      : `Você já está na ${table.name}.` };
+  }
+  if (active && !transfer) {
+    const error = new Error(`Você já está ${active.type} na Mesa ${active.tableNumber}.`);
+    error.code = 'ACTIVE_ELSEWHERE';
+    error.active = active;
+    throw error;
+  }
+  if (active && transfer) {
+    if (active.type !== 'aguardando') throw new Error('Quem já foi chamado ou está jogando não pode transferir de mesa.');
+    const oldTable = tableById(state, active.tableId);
+    oldTable.queue = oldTable.queue.filter((id) => id !== playerId);
+  }
+
+  removeReturnMembership(state, playerId, table.id);
+  const hasSlot = !table.leftPlayerId || !table.rightPlayerId;
+  if (hasSlot && table.queue.length === 0) {
+    if (!table.leftPlayerId) table.leftPlayerId = playerId;
+    else table.rightPlayerId = playerId;
+    refreshTableStatus(table);
+    table.lastMessage = table.status === 'chamados' ? 'Jogadores chamados para a mesa' : 'Aguardando adversário';
+  } else {
+    insertIntoQueue(state, table, playerId);
+  }
+
+  const now = activeLocation(state, playerId);
+  return {
+    ok: true,
+    active: now,
+    message: now.type === 'aguardando'
+      ? `Você entrou na fila da ${table.name}, posição ${now.position}.`
+      : `Você foi chamado para a ${table.name}.`,
+  };
+}
+
+export function leaveQueue(state, playerId) {
+  const active = activeLocation(state, playerId);
+  if (!active) return { ok: true, message: 'Você não está em nenhuma fila.' };
+  if (active.type === 'jogando') throw new Error('Quem está jogando não pode sair pela tela da fila.');
+  const table = tableById(state, active.tableId);
+  if (active.type === 'aguardando') {
+    table.queue = table.queue.filter((id) => id !== playerId);
+  } else {
+    if (table.leftPlayerId === playerId) table.leftPlayerId = null;
+    if (table.rightPlayerId === playerId) table.rightPlayerId = null;
+    table.leftSets = 0;
+    table.rightSets = 0;
+    table.bothLeaveAfterDecider = false;
+    fillTableFromQueue(table);
+  }
+  removeReturnMembership(state, playerId);
+  return { ok: true, message: `Você saiu da Mesa ${active.tableNumber}.` };
+}
+
+export function startMatch(state, tableId) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (!table.leftPlayerId || !table.rightPlayerId) throw new Error('A mesa ainda não tem dois jogadores.');
+  table.status = 'jogando';
+  table.lastMessage = 'Partida em andamento';
+  return { ok: true, message: `Partida iniciada na ${table.name}.` };
+}
+
+function snapshot(state) {
+  return JSON.parse(JSON.stringify({
+    tables: state.tables,
+    returnGroups: state.returnGroups,
+    history: state.history,
+  }));
+}
+
+function finishMatch(state, table, winnerSide) {
+  const leftId = table.leftPlayerId;
+  const rightId = table.rightPlayerId;
+  const winnerId = winnerSide === 'left' ? leftId : rightId;
+  const loserId = winnerSide === 'left' ? rightId : leftId;
+  const score = `${table.leftSets} a ${table.rightSets}`;
+  const decidingSet = table.leftSets + table.rightSets === 3;
+  const bothLeave = decidingSet
+    && (table.bothLeaveAfterDecider || table.queue.length >= Number(state.settings.queueThreshold || 2));
+
+  state.history.unshift({
+    id: `h-${Date.now()}-${state.history.length + 1}`,
+    tableNumber: table.number,
+    leftId,
+    rightId,
+    winnerId,
+    loserId,
+    score,
+    bothLeave,
+    createdAt: new Date().toISOString(),
+  });
+  state.history = state.history.slice(0, 100);
+
+  table.leftSets = 0;
+  table.rightSets = 0;
+  table.bothLeaveAfterDecider = false;
+
+  if (bothLeave) {
+    table.leftPlayerId = null;
+    table.rightPlayerId = null;
+    state.returnGroups = state.returnGroups.filter((group) => group.active);
+    state.returnGroups.push({
+      id: `return-${Date.now()}`,
+      tableId: table.id,
+      winnerId,
+      loserId,
+      active: true,
+      createdAt: new Date().toISOString(),
+    });
+    fillTableFromQueue(table);
+    table.lastMessage = table.leftPlayerId
+      ? 'Set decisivo encerrado: os dois saíram e os próximos foram chamados'
+      : 'Set decisivo encerrado: os dois saíram';
+    return { bothLeave: true, winnerId, loserId, score };
+  }
+
+  // Vencedor permanece no mesmo lado; somente o perdedor sai.
+  if (winnerSide === 'left') table.rightPlayerId = null;
+  else table.leftPlayerId = null;
+  fillTableFromQueue(table);
+  table.lastMessage = table.leftPlayerId && table.rightPlayerId
+    ? 'Vencedor permaneceu e o próximo foi chamado'
+    : 'Vencedor aguardando o próximo adversário';
+  return { bothLeave: false, winnerId, loserId, score };
+}
+
+export function recordSetWinner(state, tableId, side) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (!['left', 'right'].includes(side)) throw new Error('Lado inválido.');
+  if (table.status !== 'jogando') throw new Error('Inicie a partida antes de registrar o set.');
+
+  state.undoStack.push(snapshot(state));
+  state.undoStack = state.undoStack.slice(-20);
+
+  if (side === 'left') table.leftSets += 1;
+  else table.rightSets += 1;
+
+  const winnerSets = side === 'left' ? table.leftSets : table.rightSets;
+  if (table.leftSets === 1 && table.rightSets === 1) {
+    table.bothLeaveAfterDecider = table.queue.length >= Number(state.settings.queueThreshold || 2);
+    table.lastMessage = table.bothLeaveAfterDecider
+      ? '1 a 1: haverá set decisivo e depois os dois sairão'
+      : '1 a 1: set decisivo';
+    return { ok: true, finished: false, score: '1 a 1', bothLeaveAfterDecider: table.bothLeaveAfterDecider };
+  }
+
+  if (winnerSets >= 2) {
+    const result = finishMatch(state, table, side);
+    return { ok: true, finished: true, ...result };
+  }
+
+  table.lastMessage = `Set registrado: ${table.leftSets} a ${table.rightSets}`;
+  return { ok: true, finished: false, score: `${table.leftSets} a ${table.rightSets}` };
+}
+
+export function undoLast(state) {
+  const previous = state.undoStack.pop();
+  if (!previous) throw new Error('Não há clique para desfazer.');
+  state.tables = previous.tables;
+  state.returnGroups = previous.returnGroups;
+  state.history = previous.history;
+  return { ok: true, message: 'Último registro desfeito.' };
+}
+
+export function addPlayer(state, name, pin) {
+  const cleanName = String(name || '').trim().replace(/\s+/g, ' ');
+  if (cleanName.length < 2) throw new Error('Informe o nome do jogador.');
+  if (!/^\d{4}$/.test(String(pin))) throw new Error('O código pessoal deve ter 4 números.');
+  if (state.players.some((player) => player.name.toLocaleLowerCase('pt-BR') === cleanName.toLocaleLowerCase('pt-BR'))) {
+    throw new Error('Já existe um jogador com esse nome.');
+  }
+  const id = `p-${Date.now().toString(36)}`;
+  const player = { id, name: cleanName, pinHash: hashPin(String(pin), id), active: true };
+  state.players.push(player);
+  state.players.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return player;
+}
+
+export function resetTable(state, tableId) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  const fresh = makeTable(table.number);
+  fresh.id = table.id;
+  Object.assign(table, fresh);
+  state.returnGroups.forEach((group) => {
+    if (String(group.tableId) === String(tableId)) group.active = false;
+  });
+  return { ok: true, message: `${table.name} reiniciada.` };
+}
+
+export function resetDemo(state) {
+  const fresh = createInitialState();
+  Object.assign(state, fresh);
+  return state;
+}
