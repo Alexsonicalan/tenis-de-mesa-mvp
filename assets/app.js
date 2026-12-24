@@ -370,7 +370,7 @@ function tableCard(table, { control = false } = {}) {
       ${control ? `
         <div class="actions" style="margin-top:1rem">
           <button class="btn orange" data-action="start" data-table="${table.id}" ${table.status === 'chamados' ? '' : 'disabled'}>
-            Confirmar entrada e iniciar
+            ${table.status === 'jogando' ? 'Partida em andamento' : 'Confirmar entrada e iniciar'}
           </button>
         </div>
         <div class="set-buttons">
@@ -400,13 +400,16 @@ function renderLogin() {
       ${!supabaseConfigured
         ? `<p class="notice">Modo demonstração local: o login não é necessário neste navegador.</p>
            <a class="btn orange" href="#/admin" style="text-decoration:none;text-align:center">Gerenciar partidas</a>`
-        : supabaseSession
-          ? `<p class="notice success">Conectado como ${escapeHtml(supabaseSession.user.email)}.</p>
+        : supabaseSession && state.viewerIsAdmin
+          ? `<p class="notice success">Conectado como administrador: ${escapeHtml(supabaseSession.user.email)}.</p>
              <div class="actions">
                <a class="btn orange" href="#/admin" style="text-decoration:none">Gerenciar partidas</a>
                <a class="btn secondary" href="#/controle" style="text-decoration:none">Controle dos sets</a>
                <button class="btn ghost" data-action="logout">Sair</button>
              </div>`
+          : supabaseSession
+            ? `<p class="notice">Esta conta não é administradora do clube.</p>
+               <button class="btn ghost" data-action="logout">Sair e entrar com outra conta</button>`
           : `<p class="muted">Faça login para acessar ${destination}.</p>
              <form id="admin-login-form" class="form-grid">
                <label>E-mail do administrador
@@ -833,6 +836,9 @@ function render() {
   const { path, params } = route();
   document.querySelectorAll('[data-route]').forEach((link) => {
     link.classList.toggle('active', link.dataset.route === path);
+    if (link.dataset.route === 'admin') {
+      link.hidden = supabaseConfigured && !state.viewerIsAdmin;
+    }
   });
   const remembered = rememberedPlayer();
   const pending = remembered ? pendingDecisionFor(state, remembered.id) : null;
@@ -842,7 +848,7 @@ function render() {
   }
   if (!pending) showOtherTables = false;
   if (path === 'login') renderLogin();
-  else if ((path === 'controle' || path === 'admin') && supabaseConfigured && !supabaseSession) {
+  else if ((path === 'controle' || path === 'admin') && supabaseConfigured && !state.viewerIsAdmin) {
     pendingAdminRoute = path;
     renderLogin();
   } else if (path === 'controle') renderControl();
