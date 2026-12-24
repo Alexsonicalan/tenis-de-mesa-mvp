@@ -330,6 +330,11 @@ begin
     'version', 1,
     'club', jsonb_build_object('id', v_club.id, 'name', v_club.name, 'slug', v_club.slug),
     'settings', v_club.settings,
+    'viewerIsAdmin', exists (
+      select 1 from public.club_members
+       where club_id = v_club.id and user_id = auth.uid()
+         and role in ('admin','professor','arbitro')
+    ),
     'players', coalesce((
       select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'active', p.active)
                        order by p.name)
