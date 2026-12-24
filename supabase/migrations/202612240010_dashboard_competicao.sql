@@ -436,3 +436,5 @@ revoke all on function public.record_set_winner_internal(uuid, text, text) from 
 grant execute on function public.admin_set_table_module(uuid, text) to authenticated;
 grant execute on function public.record_point(uuid, text) to authenticated;
 grant execute on function public.undo_point(uuid, text) to authenticated;
+
+notify pgrst, 'reload schema';
