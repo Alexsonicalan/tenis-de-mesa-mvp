@@ -757,7 +757,8 @@ begin
       'score', v_left_sets || ' a ' || v_right_sets, 'message', 'Set registrado.');
   end if;
 
-  v_both_leave := (v_left_sets + v_right_sets = 3)
+  v_both_leave := ((p_side = 'left' and v_right_sets = v_left_sets - 1)
+                    or (p_side = 'right' and v_left_sets = v_right_sets - 1))
     and (v_table.both_leave_after_decider or v_queue_count >= v_threshold);
   v_match_id := v_table.current_match_id;
   if v_match_id is null then
@@ -1124,7 +1125,8 @@ $$;
 create or replace function public.admin_define_winner(
   p_table_id uuid,
   p_winner_side text,
-  p_loser_sets integer default 0
+  p_loser_sets integer default 0,
+  p_winner_sets integer default 2
 )
 returns jsonb
 language plpgsql
@@ -1143,7 +1145,9 @@ declare
   v_result jsonb;
 begin
   if p_winner_side not in ('left', 'right') then raise exception 'Lado inválido.'; end if;
-  if p_loser_sets not in (0, 1) then raise exception 'Placar inválido. Use 2 a 0 ou 2 a 1.'; end if;
+  if p_winner_sets < 1 or p_winner_sets > 7 or p_loser_sets < 0 or p_loser_sets >= p_winner_sets then
+    raise exception 'Placar inválido. O vencedor precisa ter mais sets que o perdedor, até 7.';
+  end if;
 
   select * into v_table from public.game_tables where id = p_table_id for update;
   if not found then raise exception 'Mesa não encontrada.'; end if;
@@ -1161,13 +1165,13 @@ begin
   select count(*) into v_queue_count
     from public.queue_entries where table_id = p_table_id and status = 'waiting';
 
-  -- Prepara 1 a 0 ou 1 a 1 e reaproveita a regra oficial do rodízio.
+  -- Prepara o placar um set antes do fim e reaproveita a regra do rodízio.
   if v_table.current_match_id is not null then
     update public.matches
        set left_player_id = v_table.left_player_id,
            right_player_id = v_table.right_player_id,
-           left_sets = case when p_winner_side = 'left' then 1 else p_loser_sets end,
-           right_sets = case when p_winner_side = 'right' then 1 else p_loser_sets end,
+           left_sets = case when p_winner_side = 'left' then p_winner_sets - 1 else p_loser_sets end,
+           right_sets = case when p_winner_side = 'right' then p_winner_sets - 1 else p_loser_sets end,
            status = 'jogando',
            winner_player_id = null,
            finished_at = null
@@ -1175,9 +1179,9 @@ begin
   end if;
 
   update public.game_tables
-     set left_sets = case when p_winner_side = 'left' then 1 else p_loser_sets end,
-         right_sets = case when p_winner_side = 'right' then 1 else p_loser_sets end,
-         both_leave_after_decider = p_loser_sets = 1 and v_queue_count >= v_threshold,
+     set left_sets = case when p_winner_side = 'left' then p_winner_sets - 1 else p_loser_sets end,
+         right_sets = case when p_winner_side = 'right' then p_winner_sets - 1 else p_loser_sets end,
+         both_leave_after_decider = p_loser_sets = p_winner_sets - 1 and v_queue_count >= v_threshold,
          status = 'jogando',
          updated_at = now()
    where id = p_table_id;
@@ -1194,13 +1198,13 @@ begin
   return v_result || jsonb_build_object(
     'winnerId', v_winner_id,
     'loserId', v_loser_id,
-    'message', v_winner_name || ' ganhou de ' || v_loser_name || ' por 2 a ' || p_loser_sets || '.'
+    'message', v_winner_name || ' ganhou de ' || v_loser_name || ' por ' || p_winner_sets || ' a ' || p_loser_sets || '.'
   );
 end;
 $$;
 
 grant execute on function public.admin_assign_players(uuid, uuid, uuid) to authenticated;
-grant execute on function public.admin_define_winner(uuid, text, integer) to authenticated;
+grant execute on function public.admin_define_winner(uuid, text, integer, integer) to authenticated;
 
 create or replace function public.admin_add_to_queue(
   p_table_id uuid,
