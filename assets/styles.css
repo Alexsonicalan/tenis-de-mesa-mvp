@@ -296,3 +296,23 @@ footer { padding: 1rem clamp(1rem, 3vw, 2rem); color: var(--muted); font-size: .
   .tablet-sides { grid-template-columns: 1fr; }
   .tablet-points { font-size: clamp(6rem, 34vw, 10rem); }
 }
+
+/* Tablet em paisagem: placar ocupa a tela, lados sempre lado a lado */
+@media (orientation: landscape) {
+  .tablet-board { min-height: calc(100dvh - 2rem); display: flex; flex-direction: column; justify-content: center; }
+  .tablet-sides { grid-template-columns: 1fr 1fr; flex: 1; }
+  .tablet-side { align-content: center; }
+  .tablet-points { font-size: clamp(8rem, 42dvh, 20rem); }
+  .tablet-name { font-size: clamp(1.6rem, 6dvh, 3rem); }
+  .tablet-sets { font-size: clamp(1.3rem, 4.5dvh, 2.2rem); }
+}
+.tablet-board:fullscreen .tablet-sides { grid-template-columns: 1fr 1fr; flex: 1; }
+.tablet-board:fullscreen .tablet-points { font-size: clamp(10rem, 48dvh, 24rem); }
+@media (orientation: portrait) and (max-width: 900px) {
+  .tablet-board::before {
+    content: "Vire o tablet para paisagem para melhor visualização";
+    display: block; text-align: center; font-weight: 900; color: #ffe1bd;
+    background: rgba(255,148,31,.18); border: 1px solid rgba(255,148,31,.5);
+    border-radius: 14px; padding: .7rem; margin-bottom: 1rem;
+  }
+}
