@@ -1290,3 +1290,65 @@ export function orderPlayersForChampionship(players, seedIds = [], random = Math
     players.filter((player) => !seedIds.includes(player.id)), random);
   return [...seeds, ...rest];
 }
+
+// Arbitragem do campeonato: juiz marca ponto a ponto dentro do set.
+// Set até 11 com vantagem de 2; pontos de cada set ficam registrados
+// para chaveamento e critério de desempate.
+export function championshipMatchRef(championship, kind, matchId, roundIndex) {
+  if (kind === 'group') {
+    return championship.groupMatches.find((match) => match.id === matchId) || null;
+  }
+  return bracketMatch(championship, roundIndex, Number(matchId)) || null;
+}
+
+export function recordChampionshipPoint(championship, kind, matchId, roundIndex, side) {
+  const match = championshipMatchRef(championship, kind, matchId, roundIndex);
+  if (!match) throw new Error('Jogo não encontrado.');
+  if (match.winnerId) throw new Error('Este jogo já terminou.');
+  if (kind === 'bracket' && (!match.left.playerId || !match.right.playerId)) {
+    throw new Error('Aguardando os classificados deste jogo.');
+  }
+  match.currentLeftPoints ||= 0;
+  match.currentRightPoints ||= 0;
+  match.setScores ||= [];
+  match.leftSets ||= 0;
+  match.rightSets ||= 0;
+  if (side === 'left') match.currentLeftPoints += 1;
+  else if (side === 'right') match.currentRightPoints += 1;
+  else throw new Error('Lado inválido.');
+
+  const mine = side === 'left' ? match.currentLeftPoints : match.currentRightPoints;
+  const theirs = side === 'left' ? match.currentRightPoints : match.currentLeftPoints;
+  if (mine >= 11 && mine - theirs >= 2) {
+    match.setScores = [...match.setScores,
+      { left: match.currentLeftPoints, right: match.currentRightPoints }];
+    if (side === 'left') match.leftSets += 1;
+    else match.rightSets += 1;
+    const setScore = `${match.currentLeftPoints} a ${match.currentRightPoints}`;
+    match.currentLeftPoints = 0;
+    match.currentRightPoints = 0;
+    if (Math.max(match.leftSets, match.rightSets) >= championship.setsToWin) {
+      if (kind === 'group') {
+        recordChampionshipGroupResult(
+          championship, match.id, match.leftSets, match.rightSets, match.setScores);
+      } else {
+        recordChampionshipBracketResult(
+          championship, roundIndex, match.match,
+          match.leftSets, match.rightSets, match.setScores);
+      }
+      return { championship, setFinished: true, matchFinished: true, setScore };
+    }
+    return { championship, setFinished: true, matchFinished: false, setScore };
+  }
+  return { championship, setFinished: false, matchFinished: false,
+    points: `${match.currentLeftPoints} a ${match.currentRightPoints}` };
+}
+
+export function undoChampionshipPoint(championship, kind, matchId, roundIndex, side) {
+  const match = championshipMatchRef(championship, kind, matchId, roundIndex);
+  if (!match) throw new Error('Jogo não encontrado.');
+  if (side === 'left' && (match.currentLeftPoints || 0) > 0) match.currentLeftPoints -= 1;
+  else if (side === 'right' && (match.currentRightPoints || 0) > 0) match.currentRightPoints -= 1;
+  else throw new Error('Não há ponto para desfazer neste lado do set atual.');
+  return championship;
+}
