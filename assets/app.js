@@ -33,6 +33,12 @@ let selectedQueueTable = null;
 let playerSearch = '';
 let selectedPlayerId = '';
 let refreshTimer = null;
+const initialAuthParams = new URLSearchParams(
+  `${location.search.replace(/^\?/, '')}&${location.hash.replace(/^#\/?/, '')}`,
+);
+let passwordSetupRequired = ['invite', 'recovery'].includes(initialAuthParams.get('type'))
+  || initialAuthParams.has('access_token');
+const initialAuthError = initialAuthParams.get('error_description');
 
 const app = document.querySelector('#app');
 const toast = document.querySelector('#toast');
@@ -92,8 +98,9 @@ async function initSupabase() {
   supabase = createClient(config.supabaseUrl, config.supabaseAnonKey);
   const { data } = await supabase.auth.getSession();
   supabaseSession = data.session;
-  supabase.auth.onAuthStateChange((_event, session) => {
+  supabase.auth.onAuthStateChange((event, session) => {
     supabaseSession = session;
+    if (event === 'PASSWORD_RECOVERY') passwordSetupRequired = true;
     render();
   });
   await refreshSupabaseState();
@@ -353,6 +360,42 @@ function hero(eyebrow, title, text) {
     <h1>${escapeHtml(title)}</h1>
     <p>${escapeHtml(text)}</p>
   </div></section>`;
+}
+
+function renderPasswordSetup() {
+  app.innerHTML = `
+    ${hero('Acesso administrativo', 'Defina sua senha', 'Você recebeu um convite de administrador. Crie uma senha para entrar na Administração do sistema.')}
+    <section class="panel form-grid" style="max-width:560px;margin:0 auto">
+      ${initialAuthError ? `<p class="notice">${escapeHtml(initialAuthError)}</p>` : ''}
+      ${supabaseSession
+        ? `<p class="notice success">Convite reconhecido para ${escapeHtml(supabaseSession.user.email)}.</p>
+           <form id="password-setup-form" class="form-grid">
+             <label>Nova senha
+               <input name="password" type="password" autocomplete="new-password" minlength="6" required>
+             </label>
+             <label>Repita a nova senha
+               <input name="password-confirm" type="password" autocomplete="new-password" minlength="6" required>
+             </label>
+             <button class="btn orange" type="submit">Salvar senha e entrar</button>
+           </form>`
+        : '<p class="notice">Validando o convite… Se esta mensagem não sair, o link pode ter expirado. Peça um novo convite ao administrador do Supabase.</p>'}
+    </section>`;
+
+  document.querySelector('#password-setup-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const password = String(data.get('password') || '');
+    const confirmation = String(data.get('password-confirm') || '');
+    await runAction(async () => {
+      if (password.length < 6) throw new Error('A senha deve ter pelo menos 6 caracteres.');
+      if (password !== confirmation) throw new Error('As senhas não conferem.');
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      passwordSetupRequired = false;
+      location.hash = '#/admin';
+      return { message: 'Senha definida. Você já está conectado como administrador.' };
+    });
+  });
 }
 
 function renderTv() {
@@ -657,6 +700,10 @@ async function runAction(action) {
 
 function render() {
   if (!state) return;
+  if (passwordSetupRequired) {
+    renderPasswordSetup();
+    return;
+  }
   const { path, params } = route();
   document.querySelectorAll('[data-route]').forEach((link) => {
     link.classList.toggle('active', link.dataset.route === path);
