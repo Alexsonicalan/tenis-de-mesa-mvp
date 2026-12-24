@@ -19,7 +19,7 @@ where c.slug = 'demo'
 on conflict (club_id, number) do update set name = excluded.name;
 
 insert into public.players(club_id, name, pin_hash)
-select c.id, v.name, crypt(v.pin, gen_salt('bf'))
+select c.id, v.name, extensions.crypt(v.pin, extensions.gen_salt('bf'))
 from public.clubs c
 cross join (values
   ('Ana Clara', '1111'),
