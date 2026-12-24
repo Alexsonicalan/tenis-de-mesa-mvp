@@ -378,6 +378,11 @@ function rememberedPlayer() {
   }
 }
 
+function formatLabel(table) {
+  const setsToWin = Number(table.setsToWin || 2);
+  return `Melhor de ${setsToWin * 2 - 1} sets · vence quem ganhar ${setsToWin} primeiro`;
+}
+
 function queueHtml(table) {
   if (!table.queue.length) return '<p class="empty">Ninguém aguardando.</p>';
   return `<ol class="queue-list">${table.queue.map((id, index) => `
@@ -406,7 +411,7 @@ function tableCard(table, { control = false } = {}) {
           <div class="sets">${table.rightSets}</div>
         </section>
       </div>
-      <div class="table-message">${escapeHtml(table.lastMessage || '')}</div>
+      <div class="table-message">${escapeHtml(table.lastMessage || '')}<br><small>${formatLabel(table)}</small></div>
       <div class="queue-box">
         <h3>Fila (${table.queue.length})</h3>
         ${queueHtml(table)}
@@ -735,13 +740,18 @@ function manualTableAdmin(table) {
         <h3>${escapeHtml(table.name)}</h3>
         <span class="status ${escapeHtml(table.status)}">${statusLabel(table.status)}</span>
       </div>
-      <p class="muted">Atual: <strong>${escapeHtml(leftName)}</strong> × <strong>${escapeHtml(rightName)}</strong> — sets ${table.leftSets} a ${table.rightSets} · vence quem chegar primeiro a ${table.setsToWin || 2} sets</p>
+      <p class="muted">Atual: <strong>${escapeHtml(leftName)}</strong> × <strong>${escapeHtml(rightName)}</strong> — sets ${table.leftSets} a ${table.rightSets} · ${formatLabel(table)}</p>
       <div class="form-grid">
-        <strong>Formato da partida nesta mesa</strong>
-        <p class="muted">Sets para vencer: 2 no rodízio melhor de 3; 4 em partida oficial melhor de 7. Quem chegar primeiro a esse número vence — nunca termina 4 a 4.</p>
+        <strong>Regra de sets desta mesa</strong>
+        <p class="muted">Cada mesa pode ter uma regra diferente. Melhor de 3: ganha quem fizer 2 sets primeiro. Melhor de 5: quem fizer 3. Melhor de 7: quem fizer 4. Melhor de 9: quem fizer 5.</p>
         <div class="actions">
-          <label>Sets para vencer
-            <input id="sets-to-win-${table.number}" type="number" min="1" max="7" step="1" value="${table.setsToWin || 2}">
+          <label>Formato
+            <select id="sets-to-win-${table.number}">
+              ${[1, 3, 5, 7, 9, 11, 13].map((bestOf) => {
+                const setsToWin = (bestOf + 1) / 2;
+                return `<option value="${setsToWin}" ${Number(table.setsToWin || 2) === setsToWin ? 'selected' : ''}>Melhor de ${bestOf} sets — ganha quem fizer ${setsToWin} primeiro</option>`;
+              }).join('')}
+            </select>
           </label>
           <button class="btn secondary" data-action="admin-sets-to-win" data-table="${table.id}">Salvar formato</button>
         </div>
