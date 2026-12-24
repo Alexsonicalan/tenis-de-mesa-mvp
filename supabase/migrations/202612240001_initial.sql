@@ -51,6 +51,10 @@ create table if not exists public.game_tables (
   status text not null default 'livre' check (status in ('livre','aguardando','chamados','jogando')),
   both_leave_after_decider boolean not null default false,
   sets_to_win integer not null default 2 check (sets_to_win between 1 and 7),
+  module text not null default 'normal' check (module in ('normal','competicao')),
+  left_points integer not null default 0 check (left_points >= 0),
+  right_points integer not null default 0 check (right_points >= 0),
+  set_scores jsonb not null default '[]'::jsonb,
   last_message text not null default 'Mesa livre',
   current_match_id uuid,
   updated_at timestamptz not null default now(),
@@ -69,6 +73,8 @@ create table if not exists public.matches (
   status text not null default 'jogando' check (status in ('jogando','finished','cancelled')),
   winner_player_id uuid references public.players(id),
   both_leave boolean not null default false,
+  module text not null default 'normal' check (module in ('normal','competicao')),
+  set_scores jsonb not null default '[]'::jsonb,
   started_at timestamptz not null default now(),
   finished_at timestamptz
 );
@@ -231,7 +237,7 @@ begin
   if v_occupied = 2 then
     v_match_id := v_table.current_match_id;
     if v_match_id is null then
-      insert into public.matches(club_id, table_id, left_player_id, right_player_id, status)
+      insert into public.matches(club_id, table_id, left_player_id, right_player_id, status, module)
       values (v_table.club_id, p_table_id, v_table.left_player_id, v_table.right_player_id, 'jogando')
       returning id into v_match_id;
     else
@@ -355,6 +361,10 @@ begin
           'status', t.status,
           'bothLeaveAfterDecider', t.both_leave_after_decider,
           'setsToWin', t.sets_to_win,
+          'module', t.module,
+          'leftPoints', t.left_points,
+          'rightPoints', t.right_points,
+          'setScores', t.set_scores,
           'lastMessage', t.last_message,
           'queue', coalesce((
             select jsonb_agg(q.player_id order by q.position, q.created_at)
@@ -403,13 +413,17 @@ begin
           'loserId', case when m.winner_player_id = m.left_player_id
                            then m.right_player_id else m.left_player_id end,
           'score', m.left_sets || ' a ' || m.right_sets,
+          'leftSets', m.left_sets,
+          'rightSets', m.right_sets,
+          'module', m.module,
+          'setScores', m.set_scores,
           'bothLeave', m.both_leave,
           'createdAt', m.finished_at
         ) order by m.finished_at desc)
         from (
           select * from public.matches
            where club_id = v_club.id and status = 'finished'
-           order by finished_at desc limit 50
+           order by finished_at desc limit 200
         ) m
         join public.game_tables t on t.id = m.table_id
     ), '[]'::jsonb)
@@ -769,13 +783,14 @@ begin
     and (v_table.both_leave_after_decider or v_queue_count >= v_threshold);
   v_match_id := v_table.current_match_id;
   if v_match_id is null then
-    insert into public.matches(club_id, table_id, left_player_id, right_player_id)
-    values (v_table.club_id, p_table_id, v_table.left_player_id, v_table.right_player_id)
+    insert into public.matches(club_id, table_id, left_player_id, right_player_id, module, set_scores)
+    values (v_table.club_id, p_table_id, v_table.left_player_id, v_table.right_player_id, v_table.module, v_table.set_scores)
     returning id into v_match_id;
   end if;
   update public.matches
      set left_sets = v_left_sets, right_sets = v_right_sets, status = 'finished',
-         winner_player_id = v_winner_id, both_leave = v_both_leave, finished_at = now()
+         winner_player_id = v_winner_id, both_leave = v_both_leave, finished_at = now(),
+         module = v_table.module, set_scores = v_table.set_scores
    where id = v_match_id;
 
   delete from public.pending_return_decisions
@@ -796,6 +811,7 @@ begin
      where player_id in (v_table.left_player_id, v_table.right_player_id);
     update public.game_tables
        set left_player_id = null, right_player_id = null, left_sets = 0, right_sets = 0,
+           left_points = 0, right_points = 0, set_scores = '[]'::jsonb,
            both_leave_after_decider = false, current_match_id = null, status = 'livre',
            last_message = 'Set decisivo encerrado: os dois saíram e os próximos foram chamados',
            updated_at = now()
@@ -809,7 +825,8 @@ begin
     update public.game_tables
        set left_player_id = case when p_side = 'left' then left_player_id else null end,
            right_player_id = case when p_side = 'right' then right_player_id else null end,
-           left_sets = 0, right_sets = 0, both_leave_after_decider = false,
+           left_sets = 0, right_sets = 0, left_points = 0, right_points = 0,
+           set_scores = '[]'::jsonb, both_leave_after_decider = false,
            current_match_id = null, status = 'aguardando',
            last_message = 'Vencedor permaneceu e o próximo foi chamado', updated_at = now()
      where id = p_table_id;
@@ -1244,6 +1261,134 @@ end;
 $$;
 
 grant execute on function public.admin_set_sets_to_win(uuid, integer) to authenticated;
+
+
+create or replace function public.admin_set_table_module(
+  p_table_id uuid,
+  p_module text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_table public.game_tables%rowtype;
+begin
+  if p_module not in ('normal', 'competicao') then raise exception 'Módulo inválido.'; end if;
+  select * into v_table from public.game_tables where id = p_table_id for update;
+  if not found then raise exception 'Mesa não encontrada.'; end if;
+  if not public.is_club_member(v_table.club_id) then raise exception 'Acesso negado.'; end if;
+  update public.game_tables
+     set module = p_module, left_points = 0, right_points = 0, set_scores = '[]'::jsonb,
+         last_message = case when p_module = 'competicao'
+           then v_table.name || ' no módulo competição: pontos marcados um a um.'
+           else v_table.name || ' no módulo jogos nas mesas (rodízio).' end,
+         updated_at = now()
+   where id = p_table_id;
+  return jsonb_build_object('ok', true, 'message',
+    case when p_module = 'competicao' then 'Módulo competição salvo nesta mesa.'
+         else 'Módulo jogos nas mesas salvo nesta mesa.' end);
+end;
+$$;
+
+grant execute on function public.admin_set_table_module(uuid, text) to authenticated;
+
+-- Módulo competição: árbitro marca ponto a ponto.
+-- Set termina com 11 pontos e vantagem mínima de 2.
+create or replace function public.record_point(
+  p_table_id uuid,
+  p_side text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_table public.game_tables%rowtype;
+  v_left integer;
+  v_right integer;
+  v_mine integer;
+  v_theirs integer;
+  v_scores jsonb;
+  v_result jsonb;
+begin
+  if p_side not in ('left', 'right') then raise exception 'Lado inválido.'; end if;
+  select * into v_table from public.game_tables where id = p_table_id for update;
+  if not found then raise exception 'Mesa não encontrada.'; end if;
+  if not public.is_club_member(v_table.club_id) then raise exception 'Acesso negado.'; end if;
+  if v_table.module <> 'competicao' then
+    raise exception 'Esta mesa não está no módulo competição.';
+  end if;
+  if v_table.status <> 'jogando' then
+    raise exception 'Inicie a partida antes de marcar pontos.';
+  end if;
+
+  v_left := v_table.left_points + case when p_side = 'left' then 1 else 0 end;
+  v_right := v_table.right_points + case when p_side = 'right' then 1 else 0 end;
+  v_mine := case when p_side = 'left' then v_left else v_right end;
+  v_theirs := case when p_side = 'left' then v_right else v_left end;
+
+  if v_mine >= 11 and v_mine - v_theirs >= 2 then
+    v_scores := coalesce(v_table.set_scores, '[]'::jsonb)
+      || jsonb_build_array(jsonb_build_object('left', v_left, 'right', v_right));
+    update public.game_tables
+       set left_points = 0, right_points = 0, set_scores = v_scores, updated_at = now()
+     where id = p_table_id;
+    if v_table.current_match_id is not null then
+      update public.matches set set_scores = v_scores, module = 'competicao'
+       where id = v_table.current_match_id;
+    end if;
+    v_result := public.record_set_winner(
+      p_table_id, p_side, 'point-set-' || gen_random_uuid()::text);
+    return v_result || jsonb_build_object('setFinished', true,
+      'setScore', v_left || ' a ' || v_right);
+  end if;
+
+  update public.game_tables
+     set left_points = v_left, right_points = v_right,
+         last_message = 'Pontos do set: ' || v_left || ' a ' || v_right,
+         updated_at = now()
+   where id = p_table_id;
+  return jsonb_build_object('ok', true, 'finished', false, 'setFinished', false,
+    'points', v_left || ' a ' || v_right,
+    'message', 'Ponto registrado: ' || v_left || ' a ' || v_right || '.');
+end;
+$$;
+
+grant execute on function public.record_point(uuid, text) to authenticated;
+
+create or replace function public.undo_point(
+  p_table_id uuid,
+  p_side text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_table public.game_tables%rowtype;
+begin
+  if p_side not in ('left', 'right') then raise exception 'Lado inválido.'; end if;
+  select * into v_table from public.game_tables where id = p_table_id for update;
+  if not found then raise exception 'Mesa não encontrada.'; end if;
+  if not public.is_club_member(v_table.club_id) then raise exception 'Acesso negado.'; end if;
+  if (p_side = 'left' and v_table.left_points = 0)
+     or (p_side = 'right' and v_table.right_points = 0) then
+    raise exception 'Não há ponto para desfazer neste lado do set atual.';
+  end if;
+  update public.game_tables
+     set left_points = left_points - case when p_side = 'left' then 1 else 0 end,
+         right_points = right_points - case when p_side = 'right' then 1 else 0 end,
+         updated_at = now()
+   where id = p_table_id;
+  return jsonb_build_object('ok', true, 'message', 'Ponto desfeito.');
+end;
+$$;
+
+grant execute on function public.undo_point(uuid, text) to authenticated;
 
 create or replace function public.admin_add_to_queue(
   p_table_id uuid,
