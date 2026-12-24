@@ -6,9 +6,12 @@ import {
   adminDefineWinner,
   adminRemoveFromQueue,
   createInitialState,
+  decideContinueQueue,
+  declinePendingDecision,
   identifyPlayer,
   joinQueue,
   leaveQueue,
+  pendingDecisionFor,
   playerById,
   playerFromToken,
   recordSetWinner,
@@ -40,6 +43,7 @@ let passwordSetupRequired = ['invite', 'recovery'].includes(initialAuthParams.ge
   || initialAuthParams.has('access_token');
 const initialAuthError = initialAuthParams.get('error_description');
 let pendingAdminRoute = 'admin';
+let showOtherTables = false;
 
 const app = document.querySelector('#app');
 const toast = document.querySelector('#toast');
@@ -110,6 +114,7 @@ async function initSupabase() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'game_tables' }, scheduleRefresh)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'queue_entries' }, scheduleRefresh)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'player_active_states' }, scheduleRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'pending_return_decisions' }, scheduleRefresh)
     .subscribe();
   setInterval(scheduleRefresh, 20000);
 }
@@ -181,6 +186,30 @@ const service = {
       return result;
     }
     return rpc('leave_queue', { p_token: token });
+  },
+  async decideContinue() {
+    const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (!token) throw new Error('Identifique-se primeiro.');
+    if (!supabaseConfigured) {
+      const player = playerFromToken(state, token);
+      if (!player) throw new Error('Este celular não está mais vinculado.');
+      const result = decideContinueQueue(state, player.id);
+      saveDemoState();
+      return result;
+    }
+    return rpc('decide_continue_queue', { p_token: token });
+  },
+  async declineDecision() {
+    const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (!token) throw new Error('Identifique-se primeiro.');
+    if (!supabaseConfigured) {
+      const player = playerFromToken(state, token);
+      if (!player) throw new Error('Este celular não está mais vinculado.');
+      const result = declinePendingDecision(state, player.id);
+      saveDemoState();
+      return result;
+    }
+    return rpc('decline_pending_decision', { p_token: token });
   },
   async start(table) {
     requireSupabaseLogin();
@@ -441,6 +470,58 @@ function renderPasswordSetup() {
       return { message: 'Senha definida. Você já está conectado como administrador.' };
     });
   });
+}
+
+function otherTableOption(table) {
+  const onTable = [table.leftPlayerId, table.rightPlayerId].filter(Boolean).map(playerName);
+  return `
+    <article class="panel form-grid">
+      <div class="table-head">
+        <h3>${escapeHtml(table.name)}</h3>
+        <span class="status ${escapeHtml(table.status)}">${statusLabel(table.status)}</span>
+      </div>
+      <p><strong>Na mesa:</strong> ${onTable.length ? onTable.map(escapeHtml).join(' × ') : 'ninguém'}</p>
+      <p><strong>Inscritos na fila: ${table.queue.length}</strong></p>
+      ${table.queue.length
+        ? `<ol class="queue-list">${table.queue.map((id, index) => `<li><b>${index + 1}º</b> ${escapeHtml(playerName(id))}</li>`).join('')}</ol>`
+        : '<p class="empty">Ninguém aguardando nesta mesa.</p>'}
+      <button class="btn orange" data-action="decision-table" data-table="${table.id}">
+        Entrar na fila da ${escapeHtml(table.name)}
+      </button>
+    </article>`;
+}
+
+function renderDecisionPrompt(player, pending) {
+  const originTable = tableById(state, pending.tableId);
+  const winnerName = playerName(pending.winnerId);
+  const loserName = playerName(pending.loserId);
+  const resultText = pending.role === 'vencedor'
+    ? `Você venceu ${loserName} por ${pending.score}, mas os dois saem por causa da fila.`
+    : `${winnerName} venceu por ${pending.score}.`;
+
+  if (showOtherTables) {
+    const others = state.tables.filter((table) => String(table.id) !== String(pending.tableId));
+    app.innerHTML = `
+      ${hero('Partida encerrada', 'Escolha outra mesa', 'Veja quantas pessoas estão inscritas e quem está em cada fila antes de escolher.')}
+      <section class="tables-grid">${others.map(otherTableOption).join('')}</section>
+      <div class="actions" style="margin-top:1rem">
+        <button class="btn secondary" data-action="decision-back">Voltar</button>
+        <button class="btn ghost" data-action="decision-decline">Não voltar agora</button>
+      </div>`;
+    return;
+  }
+
+  app.innerHTML = `
+    ${hero('Partida encerrada', `E agora, ${player.name}?`, resultText)}
+    <section class="panel form-grid" style="max-width:640px;margin:0 auto">
+      <h2>Você continua na ${escapeHtml(originTable?.name || `Mesa ${pending.tableNumber}`)} ou quer mudar de mesa?</h2>
+      <p class="muted">Se continuar, você entra automaticamente no final da fila desta mesa, atrás de quem já está aguardando.</p>
+      <button class="btn orange" data-action="decision-continue">
+        Continuar na ${escapeHtml(originTable?.name || `Mesa ${pending.tableNumber}`)}
+      </button>
+      <button class="btn secondary" data-action="decision-change">Mudar de mesa</button>
+      <button class="btn ghost" data-action="decision-decline">Não voltar agora</button>
+    </section>`;
 }
 
 function renderTv() {
@@ -753,6 +834,13 @@ function render() {
   document.querySelectorAll('[data-route]').forEach((link) => {
     link.classList.toggle('active', link.dataset.route === path);
   });
+  const remembered = rememberedPlayer();
+  const pending = remembered ? pendingDecisionFor(state, remembered.id) : null;
+  if (pending && !['admin', 'controle', 'login'].includes(path)) {
+    renderDecisionPrompt(remembered, pending);
+    return;
+  }
+  if (!pending) showOtherTables = false;
   if (path === 'login') renderLogin();
   else if ((path === 'controle' || path === 'admin') && supabaseConfigured && !supabaseSession) {
     pendingAdminRoute = path;
@@ -778,6 +866,21 @@ document.addEventListener('click', async (event) => {
     await runAction(() => service.join(currentTable, button.dataset.transfer === 'true'));
   } else if (action === 'leave') {
     await runAction(() => service.leave());
+  } else if (action === 'decision-continue') {
+    showOtherTables = false;
+    await runAction(() => service.decideContinue());
+  } else if (action === 'decision-change') {
+    showOtherTables = true;
+    render();
+  } else if (action === 'decision-back') {
+    showOtherTables = false;
+    render();
+  } else if (action === 'decision-table') {
+    showOtherTables = false;
+    await runAction(() => service.join(table, true));
+  } else if (action === 'decision-decline') {
+    showOtherTables = false;
+    await runAction(() => service.declineDecision());
   } else if (action === 'forget-device') {
     localStorage.removeItem(DEVICE_TOKEN_KEY);
     localStorage.removeItem(`${DEVICE_TOKEN_KEY}-player`);
