@@ -1152,6 +1152,9 @@ function renderTvChampionship() {
     ${hero('TV Campeonato', selected.name, selected.status === 'encerrado'
       ? `Campeão: ${selected.championName || ''}`
       : selected.status === 'eliminatoria' ? 'Fase eliminatória' : 'Fase de grupos')}
+    ${state.viewerIsAdmin ? `<div class="actions" style="margin-bottom:1rem">
+      <a class="btn orange" href="#/campeonato" style="text-decoration:none">Arbitrar pontos na aba Campeonato</a>
+    </div>` : ''}
     ${championships.length > 1 ? `<div class="actions" style="margin-bottom:1rem">${championships.map((item) => `
       <button class="btn ${item.id === selected.id ? 'orange' : 'ghost'}" data-action="championship-select" data-id="${item.id}">${escapeHtml(item.name)}</button>`).join('')}</div>` : ''}
     ${standings.length ? `<section class="tables-grid">${standings.map((item) => `
