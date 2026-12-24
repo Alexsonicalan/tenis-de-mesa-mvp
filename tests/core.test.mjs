@@ -6,6 +6,8 @@ import {
   adminDefineWinner,
   adminRemoveFromQueue,
   createInitialState,
+  decideContinueQueue,
+  declinePendingDecision,
   DEMO_PLAYERS,
   identifyPlayer,
   joinQueue,
@@ -66,7 +68,7 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(table.leftPlayerId, 'p01');
   assert.equal(table.rightPlayerId, 'p03');
   assert.deepEqual(table.queue, ['p04']);
-  assert.equal(activeLocation(state, 'p02'), null);
+  assert.equal(activeLocation(state, 'p02').type, 'decidindo');
   assert.equal(table.status, 'chamados');
 }
 
@@ -132,7 +134,7 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(result.score, '1 a 2'); // placar esquerda a direita
   assert.equal(table.rightPlayerId, 'p04');
   assert.equal(table.leftPlayerId, null);
-  assert.equal(activeLocation(state, 'p03'), null);
+  assert.equal(activeLocation(state, 'p03').type, 'decidindo');
 }
 
 // Administrador coloca outras pessoas na fila e pode retirá-las.
@@ -148,6 +150,37 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   adminRemoveFromQueue(state, 'p04');
   assert.deepEqual(tableByNumber(state, 1).queue, []);
   assert.equal(activeLocation(state, 'p04'), null);
+}
+
+// Perdedor decide continuar na mesma mesa ou mudar para outra.
+{
+  const state = setupMatch(['p03', 'p04']);
+  recordSetWinner(state, 1, 'left');
+  recordSetWinner(state, 1, 'left'); // Bruno perde por 2 a 0
+  assert.equal(activeLocation(state, 'p02').type, 'decidindo');
+  const continued = decideContinueQueue(state, 'p02');
+  assert.deepEqual(tableByNumber(state, 1).queue, ['p04', 'p02']);
+  assert.equal(continued.active.position, 2);
+}
+{
+  const state = setupMatch(['p03', 'p04']);
+  recordSetWinner(state, 1, 'left');
+  recordSetWinner(state, 1, 'left');
+  joinQueue(state, 'p02', 2, { transfer: true }); // escolhe mudar de mesa
+  assert.equal(activeLocation(state, 'p02').tableNumber, 2);
+  assert.deepEqual(tableByNumber(state, 1).queue, ['p04']);
+}
+{
+  const state = setupMatch(['p03', 'p04', 'p05', 'p06']);
+  recordSetWinner(state, 1, 'left');
+  recordSetWinner(state, 1, 'right');
+  recordSetWinner(state, 1, 'left'); // Ana vence 2 a 1; os dois decidem
+  assert.equal(activeLocation(state, 'p01').type, 'decidindo');
+  assert.equal(activeLocation(state, 'p02').type, 'decidindo');
+  decideContinueQueue(state, 'p02');
+  decideContinueQueue(state, 'p01');
+  assert.deepEqual(tableByNumber(state, 1).queue, ['p05', 'p06', 'p01', 'p02']);
+  declinePendingDecision(state, 'p01'); // já entrou na fila; sem decisão pendente
 }
 
 console.log('Todos os testes da lógica principal passaram.');
