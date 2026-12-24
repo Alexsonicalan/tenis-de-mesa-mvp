@@ -363,6 +363,16 @@ begin
         from public.game_tables t
        where t.club_id = v_club.id
     ), '[]'::jsonb),
+    'lastSetEvent', (
+      select jsonb_build_object(
+        'playerId', e.player_id,
+        'tableId', e.table_id,
+        'createdAt', e.created_at
+      )
+        from public.match_events e
+       where e.club_id = v_club.id and e.event_type = 'set_recorded' and e.undone_at is null
+       order by e.created_at desc limit 1
+    ),
     'pendingDecisions', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', d.id,
@@ -644,7 +654,7 @@ begin
 end;
 $$;
 
-create or replace function public.record_set_winner(
+create or replace function public.record_set_winner_internal(
   p_table_id uuid,
   p_side text,
   p_event_key text
@@ -676,7 +686,6 @@ begin
 
   select * into v_table from public.game_tables where id = p_table_id for update;
   if not found then raise exception 'Mesa não encontrada.'; end if;
-  if not public.is_club_member(v_table.club_id) then raise exception 'Acesso negado.'; end if;
   if v_table.status <> 'jogando' then raise exception 'Inicie a partida antes de registrar o set.'; end if;
 
   select * into v_club from public.clubs where id = v_table.club_id;
@@ -820,7 +829,7 @@ begin
 end;
 $$;
 
-create or replace function public.undo_last_record(p_club_slug text)
+create or replace function public.undo_last_record_internal(p_club_slug text)
 returns jsonb
 language plpgsql
 security definer
@@ -834,7 +843,6 @@ declare
 begin
   select * into v_club from public.clubs where slug = p_club_slug;
   if not found then raise exception 'Clube não encontrado.'; end if;
-  if not public.is_club_member(v_club.id) then raise exception 'Acesso negado.'; end if;
 
   select * into v_event
     from public.match_events
@@ -1487,3 +1495,119 @@ $$;
 
 grant execute on function public.decide_continue_queue(text) to anon, authenticated;
 grant execute on function public.decline_pending_decision(text) to anon, authenticated;
+
+
+-- Vitória marcada pelo administrador ou pelo próprio atleta -------------------
+create or replace function public.record_set_winner(
+  p_table_id uuid,
+  p_side text,
+  p_event_key text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_table public.game_tables%rowtype;
+begin
+  select * into v_table from public.game_tables where id = p_table_id;
+  if not found then raise exception 'Mesa não encontrada.'; end if;
+  if not public.is_club_member(v_table.club_id) then raise exception 'Acesso negado.'; end if;
+  return public.record_set_winner_internal(p_table_id, p_side, p_event_key);
+end;
+$$;
+
+create or replace function public.record_own_set_winner(
+  p_token text,
+  p_event_key text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_player_id uuid;
+  v_active public.player_active_states%rowtype;
+  v_table public.game_tables%rowtype;
+  v_side text;
+begin
+  v_player_id := public.player_id_from_token(p_token);
+  if v_player_id is null then raise exception 'Este celular não está vinculado.'; end if;
+  perform pg_advisory_xact_lock(hashtext(v_player_id::text));
+
+  select * into v_active from public.player_active_states where player_id = v_player_id;
+  if not found or v_active.state <> 'jogando' then
+    raise exception 'Você não está em uma partida agora.';
+  end if;
+  select * into v_table from public.game_tables where id = v_active.table_id;
+  if v_table.left_player_id = v_player_id then
+    v_side := 'left';
+  elsif v_table.right_player_id = v_player_id then
+    v_side := 'right';
+  else
+    raise exception 'Você não está nesta mesa.';
+  end if;
+
+  return public.record_set_winner_internal(v_table.id, v_side, p_event_key);
+end;
+$$;
+
+revoke all on function public.record_set_winner_internal(uuid, text, text) from public;
+grant execute on function public.record_set_winner(uuid, text, text) to authenticated;
+grant execute on function public.record_own_set_winner(text, text) to anon, authenticated;
+
+
+create or replace function public.undo_last_record(p_club_slug text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_club public.clubs%rowtype;
+begin
+  select * into v_club from public.clubs where slug = p_club_slug;
+  if not found then raise exception 'Clube não encontrado.'; end if;
+  if not public.is_club_member(v_club.id) then raise exception 'Acesso negado.'; end if;
+  return public.undo_last_record_internal(p_club_slug);
+end;
+$$;
+
+create or replace function public.undo_own_last_record(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_player_id uuid;
+  v_player public.players%rowtype;
+  v_club public.clubs%rowtype;
+  v_event public.match_events%rowtype;
+begin
+  v_player_id := public.player_id_from_token(p_token);
+  if v_player_id is null then raise exception 'Este celular não está vinculado.'; end if;
+  perform pg_advisory_xact_lock(hashtext(v_player_id::text));
+
+  select * into v_player from public.players where id = v_player_id;
+  select * into v_club from public.clubs where id = v_player.club_id;
+  select * into v_event
+    from public.match_events
+   where club_id = v_club.id and event_type = 'set_recorded' and undone_at is null
+   order by created_at desc limit 1 for update;
+  if not found or v_event.player_id <> v_player_id then
+    raise exception 'Não há clique seu para desfazer.';
+  end if;
+  if v_event.created_at < now() - interval '2 minutes' then
+    raise exception 'O prazo para desfazer terminou. Peça ajuda ao administrador.';
+  end if;
+
+  return public.undo_last_record_internal(v_club.slug);
+end;
+$$;
+
+revoke all on function public.undo_last_record_internal(text) from public;
+grant execute on function public.undo_last_record(text) to authenticated;
+grant execute on function public.undo_own_last_record(text) to anon, authenticated;
