@@ -8,6 +8,7 @@ import {
   adminSetSetsToWin,
   adminSetTableModule,
   computeStats,
+  generateChampionship,
   createInitialState,
   decideContinueQueue,
   declinePendingDecision,
@@ -38,6 +39,7 @@ const DEVICE_TOKEN_KEY = 'tenis-de-mesa-device-token-v1';
 
 let state = null;
 let dashboardFilter = 'todos';
+let championshipPreview = null;
 let supabase = null;
 let supabaseSession = null;
 let selectedQueueTable = null;
@@ -904,10 +906,47 @@ function dashboardHtml(history) {
     </section>`;
 }
 
+function championshipHtml() {
+  const preview = championshipPreview;
+  return `
+    <section class="panel" style="margin-bottom:1rem">
+      <h2>Campeonato — grupos e chaves</h2>
+      <p class="muted">Regras do Manual CBTM (item 1.9.1): menos de 3 atletas cancela a categoria; até 5, grupo único; grupos de 3/4 com alocação COBRA e os 2 primeiros avançando; 49–64 com 16 cabeças de chave; 65–128 com 32 cabeças; 129 ou mais, eliminatória simples. Desempate: confronto direto entre 2; entre 3 ou mais, razão de partidas, sets e pontos.</p>
+      <div class="actions">
+        <label>Número de atletas
+          <input id="championship-count" type="number" min="0" max="512" value="${preview?.plan.athleteCount ?? state.players.length}" style="width:7rem">
+        </label>
+        <button class="btn orange" data-action="championship-generate">Gerar grupos e chaves</button>
+      </div>
+      <p class="muted">Os atletas cadastrados entram na ordem da lista (1º = mais forte/cabeça de chave). Se o número for maior que os cadastrados, os lugares restantes aparecem como “Atleta N” para você completar depois.</p>
+      ${preview ? `
+        <p class="notice">${escapeHtml(preview.plan.message)}</p>
+        <div class="stat-cards">
+          <article><strong>${preview.plan.athleteCount}</strong><span>atletas</span></article>
+          <article><strong>${preview.plan.groupCount}</strong><span>grupos</span></article>
+          <article><strong>${preview.plan.bracketSize || '—'}</strong><span>chave eliminatória${preview.plan.byes ? ` (${preview.plan.byes} bye${preview.plan.byes > 1 ? 's' : ''})` : ''}</span></article>
+        </div>
+        ${preview.groups.length ? `<h3>Grupos</h3>
+        <div class="tables-grid">${preview.groups.map((group) => `
+          <article class="table-card"><div class="table-head"><h2>${escapeHtml(group.name)}</h2></div>
+            <ol class="player-list" style="columns:1">${group.players.map((player) => `<li>${escapeHtml(player.name)}</li>`).join('')}</ol>
+          </article>`).join('')}
+        </div>` : ''}
+        ${preview.matches.length ? `<h3>Jogos dos grupos (${preview.matches.length})</h3>
+        <ul class="history">${preview.matches.map((match) => `<li><strong>${escapeHtml(match.group)}:</strong> ${escapeHtml(match.leftName)} × ${escapeHtml(match.rightName)}</li>`).join('')}</ul>` : ''}
+        ${preview.bracket ? `<h3>Eliminatória</h3>
+        ${preview.bracket.rounds.map((round) => `
+          <h4>${escapeHtml(round.phase)}</h4>
+          <ul class="history">${round.matches.map((match) => `<li>Jogo ${match.match}: ${escapeHtml(match.left.label)} × ${escapeHtml(match.right.label)}${match.winnerLabel ? ` — ${escapeHtml(match.winnerLabel)} avança de bye` : ''}</li>`).join('')}</ul>`).join('')}` : ''}
+      ` : ''}
+    </section>`;
+}
+
 function renderAdmin() {
   const history = state.history || [];
   app.innerHTML = `
     ${hero('Administração simples', 'Clube e configurações', 'Escolha os atletas de cada mesa, defina quem ganhou e quem perdeu, cadastre jogadores e ajuste as regras.')}
+    ${championshipHtml()}
     ${dashboardHtml(history)}
     <section class="panel" style="margin-bottom:1rem">
       <h2>Montar mesas e definir resultado</h2>
@@ -1139,6 +1178,14 @@ document.addEventListener('click', async (event) => {
     await runAction(() => service.addToQueue(table, playerId));
   } else if (action === 'admin-remove-queue') {
     await runAction(() => service.removeFromQueue(button.dataset.player));
+  } else if (action === 'championship-generate') {
+    const count = Number(document.querySelector('#championship-count')?.value || 0);
+    const players = state.players.slice(0, count);
+    while (players.length < count) {
+      players.push({ id: `atleta-${players.length + 1}`, name: `Atleta ${players.length + 1}` });
+    }
+    championshipPreview = generateChampionship(players);
+    render();
   } else if (action === 'dashboard-filter') {
     dashboardFilter = button.dataset.filter;
     render();
