@@ -1251,3 +1251,42 @@ export function restartChampionship(championship) {
     id: championship.id,
   });
 }
+
+// Cabeças de chave escolhidos pelo administrador (enquanto não há ranking):
+// um por grupo para equilibrar; acima de 48, os cabeças previstos no manual.
+export function championshipSeedCount(athleteCount) {
+  const plan = planChampionship(athleteCount);
+  if (plan.format === 'cancelada' || plan.format === 'grupo-unico') return 0;
+  return plan.seeds || plan.groupCount;
+}
+
+export function shufflePlayers(players, random = Math.random) {
+  const copy = [...players];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+// seedIds: cabeças escolhidos (ordem = grupo 1, 2, 3...). Sem seedIds,
+// sorteio aleatório de todos. Os demais atletas são sorteados e distribuídos
+// pelo COBRA, mantendo um cabeça de chave por grupo.
+export function orderPlayersForChampionship(players, seedIds = [], random = Math.random) {
+  const seedCount = championshipSeedCount(players.length);
+  if (!seedIds.length) return shufflePlayers(players, random);
+  if (seedIds.length !== seedCount) {
+    throw new Error(`Escolha ${seedCount} cabeça(s) de chave.`);
+  }
+  if (new Set(seedIds).size !== seedIds.length) {
+    throw new Error('Não repita o mesmo atleta como cabeça de chave.');
+  }
+  const seeds = seedIds.map((id) => {
+    const player = players.find((item) => item.id === id);
+    if (!player) throw new Error('Cabeça de chave não encontrado na lista.');
+    return player;
+  });
+  const rest = shufflePlayers(
+    players.filter((player) => !seedIds.includes(player.id)), random);
+  return [...seeds, ...rest];
+}
