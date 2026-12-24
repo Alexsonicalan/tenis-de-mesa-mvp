@@ -1029,7 +1029,6 @@ function savedChampionshipsHtml() {
         <button class="btn ghost" data-action="championship-danger-cancel">Cancelar</button>
       </div>
     </div>` : ''}
-    ${refereePanelHtml(selected)}
     <p class="notice">${escapeHtml(selected.name)} — ${selected.plan.athleteCount} atletas · melhor de ${selected.setsToWin * 2 - 1} sets · ${selected.status === 'encerrado' ? `campeão: ${escapeHtml(selected.championName || '')}` : selected.status === 'eliminatoria' ? 'fase eliminatória' : 'fase de grupos'}</p>
     ${standings.map((item) => `
       <h4>Classificação — ${escapeHtml(item.group)}</h4>
@@ -1041,14 +1040,14 @@ function savedChampionshipsHtml() {
     <ul class="history">${selected.groupMatches.map((match) => `
       <li><strong>${escapeHtml(match.group)}:</strong> ${escapeHtml(match.leftName)} × ${escapeHtml(match.rightName)}
       ${matchResultInputs(`group-${match.id}`, match)}
-      ${match.winnerId ? '' : `<button class="btn orange" data-action="championship-referee" data-kind="group" data-match="${match.id}">Arbitrar (pontos)</button>`}</li>`).join('')}</ul>` : ''}
+      </li>`).join('')}</ul>` : ''}
     ${selected.bracket ? selected.bracket.rounds.map((round, roundIndex) => `
       <h4>${escapeHtml(round.phase)}</h4>
       <ul class="history">${round.matches.map((match) => `
         <li>Jogo ${match.match}: ${escapeHtml(match.left.label)} × ${escapeHtml(match.right.label)}
         ${match.left.playerId && match.right.playerId
           ? `${matchResultInputs(`bracket-${roundIndex}-${match.match}`, { ...match, roundIndex })}
-             ${match.winnerId ? '' : `<button class="btn orange" data-action="championship-referee" data-kind="bracket" data-match="${match.match}" data-round="${roundIndex}">Arbitrar (pontos)</button>`}`
+            `
           : match.winnerLabel ? `— ${escapeHtml(match.winnerLabel)} avançou` : '— aguardando classificados'}</li>`).join('')}</ul>`).join('') : ''}
   `;
 }
@@ -1153,7 +1152,7 @@ function renderTvChampionship() {
       ? `Campeão: ${selected.championName || ''}`
       : selected.status === 'eliminatoria' ? 'Fase eliminatória' : 'Fase de grupos')}
     ${state.viewerIsAdmin ? `<div class="actions" style="margin-bottom:1rem">
-      <a class="btn orange" href="#/campeonato" style="text-decoration:none">Arbitrar pontos na aba Campeonato</a>
+      <a class="btn orange" href="#/arbitragem" style="text-decoration:none">Arbitrar pontos</a>
     </div>` : ''}
     ${championships.length > 1 ? `<div class="actions" style="margin-bottom:1rem">${championships.map((item) => `
       <button class="btn ${item.id === selected.id ? 'orange' : 'ghost'}" data-action="championship-select" data-id="${item.id}">${escapeHtml(item.name)}</button>`).join('')}</div>` : ''}
@@ -1168,6 +1167,47 @@ function renderTvChampionship() {
     ${selected.bracket ? selected.bracket.rounds.map((round) => `
       <section class="panel" style="margin-top:1rem"><h2>${escapeHtml(round.phase)}</h2>
       <ul class="history">${round.matches.map((match) => matchLine(match.left.label, match.right.label, match)).join('')}</ul></section>`).join('') : ''}`;
+}
+
+function renderArbitration() {
+  const championships = state.championships || [];
+  const selected = championships.find((item) => item.id === selectedChampionshipId)
+    || championships[0];
+  if (!selected) {
+    app.innerHTML = `
+      ${hero('Arbitragem', 'Nenhum campeonato montado', 'Monte e salve um campeonato na aba Campeonato. Depois os jogos aparecem aqui para os juízes marcarem os pontos.')}
+      <section class="panel"><p class="empty">Nenhum campeonato salvo ainda.</p></section>`;
+    return;
+  }
+  const pendingGroup = selected.groupMatches.filter((match) => !match.winnerId);
+  const doneGroup = selected.groupMatches.filter((match) => match.winnerId);
+  app.innerHTML = `
+    ${hero('Arbitragem', selected.name, 'Juízes marcam os pontos dentro dos sets. Cada ponto é salvo na hora, aparece na TV Campeonato e fica registrado para o chaveamento e o critério de desempate.')}
+    ${championships.length > 1 ? `<div class="actions" style="margin-bottom:1rem">${championships.map((item) => `
+      <button class="btn ${item.id === selected.id ? 'orange' : 'ghost'}" data-action="championship-select" data-id="${item.id}">${escapeHtml(item.name)}</button>`).join('')}</div>` : ''}
+    ${refereePanelHtml(selected)}
+    <section class="panel" style="margin-bottom:1rem">
+      <h2>Jogos dos grupos</h2>
+      ${pendingGroup.length ? `<ul class="history">${pendingGroup.map((match) => `
+        <li><strong>${escapeHtml(match.group)}:</strong> ${escapeHtml(match.leftName)} × ${escapeHtml(match.rightName)}
+        ${match.leftSets || match.rightSets || match.currentLeftPoints || match.currentRightPoints
+          ? `— sets ${match.leftSets || 0} × ${match.rightSets || 0}, pontos ${match.currentLeftPoints || 0} × ${match.currentRightPoints || 0}` : ''}
+        <button class="btn orange" data-action="championship-referee" data-kind="group" data-match="${match.id}">Arbitrar (pontos)</button></li>`).join('')}</ul>`
+        : '<p class="empty">Todos os jogos dos grupos encerrados.</p>'}
+      ${doneGroup.length ? `<h3>Encerrados</h3><ul class="history">${doneGroup.map((match) => `
+        <li><strong>${escapeHtml(match.group)}:</strong> ${escapeHtml(match.leftName)} × ${escapeHtml(match.rightName)} — ${match.leftSets} × ${match.rightSets} sets${(match.setScores || []).length ? ` (${match.setScores.map((set) => `${set.left}×${set.right}`).join(', ')})` : ''}</li>`).join('')}</ul>` : ''}
+    </section>
+    ${selected.bracket ? selected.bracket.rounds.map((round, roundIndex) => `
+    <section class="panel" style="margin-bottom:1rem">
+      <h2>${escapeHtml(round.phase)}</h2>
+      <ul class="history">${round.matches.map((match) => `
+        <li>Jogo ${match.match}: ${escapeHtml(match.left.label)} × ${escapeHtml(match.right.label)}
+        ${match.winnerId
+          ? `— ${match.leftSets} × ${match.rightSets} sets${(match.setScores || []).length ? ` (${match.setScores.map((set) => `${set.left}×${set.right}`).join(', ')})` : ''}`
+          : match.left.playerId && match.right.playerId
+            ? `<button class="btn orange" data-action="championship-referee" data-kind="bracket" data-match="${match.match}" data-round="${roundIndex}">Arbitrar (pontos)</button>`
+            : '— aguardando classificados'}</li>`).join('')}</ul>
+    </section>`).join('') : ''}`;
 }
 
 function renderChampionship() {
@@ -1355,28 +1395,29 @@ function render() {
   const { path, params } = route();
   document.querySelectorAll('[data-route]').forEach((link) => {
     link.classList.toggle('active', link.dataset.route === path);
-    if (link.dataset.route === 'admin' || link.dataset.route === 'campeonato') {
+    if (['admin', 'campeonato', 'arbitragem'].includes(link.dataset.route)) {
       link.hidden = supabaseConfigured && !state.viewerIsAdmin;
     }
   });
   const remembered = rememberedPlayer();
   const pending = remembered ? pendingDecisionFor(state, remembered.id) : null;
-  if (pending && !['admin', 'campeonato', 'tv-campeonato', 'controle', 'login'].includes(path)) {
+  if (pending && !['admin', 'campeonato', 'arbitragem', 'tv-campeonato', 'controle', 'login'].includes(path)) {
     renderDecisionPrompt(remembered, pending);
     return;
   }
   if (!pending) showOtherTables = false;
-  if (remembered && !pending && !['admin', 'campeonato', 'tv-campeonato', 'controle', 'login'].includes(path)) {
+  if (remembered && !pending && !['admin', 'campeonato', 'arbitragem', 'tv-campeonato', 'controle', 'login'].includes(path)) {
     if (renderOwnMatch(remembered)) return;
   }
   confirmOwnWin = false;
   if (path === 'login') renderLogin();
-  else if ((path === 'controle' || path === 'admin' || path === 'campeonato') && supabaseConfigured && !state.viewerIsAdmin) {
+  else if ((path === 'controle' || path === 'admin' || path === 'campeonato' || path === 'arbitragem') && supabaseConfigured && !state.viewerIsAdmin) {
     pendingAdminRoute = path;
     renderLogin();
   } else if (path === 'controle') renderControl();
   else if (path === 'fila') renderQueue(params);
   else if (path === 'tv-campeonato') renderTvChampionship();
+  else if (path === 'arbitragem') renderArbitration();
   else if (path === 'campeonato') renderChampionship();
   else if (path === 'admin') renderAdmin();
   else renderTv();
