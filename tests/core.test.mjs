@@ -24,6 +24,9 @@ import {
   computeStats,
   recordPoint,
   undoPoint,
+  planChampionship,
+  generateChampionship,
+  computeGroupStandings,
 } from '../assets/core.js';
 
 function setupMatch(queueIds = []) {
@@ -265,6 +268,48 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(ana.pointsWon, 23);
   assert.equal(ana.pointsLost, 19);
   assert.equal(stats.pairs[0].aWins + stats.pairs[0].bWins, 1);
+}
+
+// Campeonato CBTM: formato por número de atletas, grupos COBRA e chave.
+{
+  assert.equal(planChampionship(2).format, 'cancelada');
+  assert.equal(planChampionship(5).format, 'grupo-unico');
+  const plan16 = planChampionship(16);
+  assert.equal(plan16.groupCount, 4);
+  assert.deepEqual(plan16.groupSizes, [4, 4, 4, 4]);
+  assert.equal(plan16.qualifiers, 8);
+  assert.equal(plan16.bracketSize, 8);
+  assert.equal(plan16.byes, 0);
+  const plan20 = planChampionship(20);
+  assert.equal(plan20.groupCount, 5);
+  assert.equal(plan20.qualifiers, 10);
+  assert.equal(plan20.bracketSize, 16);
+  assert.equal(plan20.byes, 6);
+  assert.equal(planChampionship(60).seeds, 16);
+  assert.equal(planChampionship(100).seeds, 32);
+  const plan200 = planChampionship(200);
+  assert.equal(plan200.format, 'eliminatoria');
+  assert.equal(plan200.bracketSize, 256);
+  assert.equal(plan200.byes, 56);
+
+  const players = Array.from({ length: 16 }, (_, i) => ({ id: `a${i + 1}`, name: `Atleta ${i + 1}` }));
+  const generated = generateChampionship(players);
+  assert.equal(generated.groups.length, 4);
+  assert.equal(generated.groups[0].players[0].name, 'Atleta 1');
+  assert.equal(generated.groups[0].players[1].name, 'Atleta 8'); // serpente COBRA
+  assert.equal(generated.matches.length, 24);
+  assert.equal(generated.bracket.rounds[0].phase, 'Quartas de final');
+  assert.equal(generated.bracket.rounds.at(-1).phase, 'Final');
+
+  const standings = computeGroupStandings(
+    [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }, { id: 'z', name: 'Z' }],
+    [
+      { leftId: 'x', rightId: 'y', winnerId: 'x', leftSets: 3, rightSets: 1, setScores: [{ left: 11, right: 5 }] },
+      { leftId: 'y', rightId: 'z', winnerId: 'y', leftSets: 3, rightSets: 0, setScores: [] },
+      { leftId: 'z', rightId: 'x', winnerId: 'z', leftSets: 3, rightSets: 2, setScores: [] },
+    ],
+  );
+  assert.equal(standings[0].id, 'y'); // empate triplo: razão de sets decide
 }
 
 console.log('Todos os testes da lógica principal passaram.');
