@@ -18,7 +18,7 @@ Base local do sistema de mesas, filas por QR Code e rodízio de tênis de mesa.
 - Vitória por 2 a 0: vencedor permanece e perdedor sai.
 - Empate em 1 a 1 com fila igual ou maior que o limite configurável (padrão: 2): joga-se o terceiro set e os dois saem.
 - Retorno à mesma fila com vencedor antes do perdedor, atrás de quem já esperava.
-- Administração simples: escolher atletas e colocá-los manualmente nas mesas, definir vencedor/perdedor por 2 a 0 ou 2 a 1, cadastrar jogadores, ajustar a regra do 1 a 1, QR Codes, reinício de mesa e histórico.
+- Administração simples: escolher atletas e colocá-los manualmente nas mesas, colocar outras pessoas nas filas e retirá-las, definir vencedor/perdedor por 2 a 0 ou 2 a 1, cadastrar jogadores, ajustar a regra do 1 a 1, QR Codes, reinício de mesa e histórico.
 - Modo demonstração completo no navegador quando o Supabase não está configurado.
 - Integração Supabase preparada por configuração pública, RPCs e Realtime.
 - Migração SQL com tabelas, RLS, trava no banco, RPCs essenciais e seed de demonstração.
@@ -95,7 +95,7 @@ Também é possível publicar pela branch, sem Actions, porque o site é estáti
 2. Abra o **SQL Editor**.
 3. Execute `supabase/migrations/202612240001_initial.sql`.
 4. Execute `supabase/seed.sql` (cria 4 mesas e 20 atletas de teste).
-5. Se o banco tiver sido criado antes do controle manual, execute também `supabase/migrations/202612240002_admin_manual.sql`.
+5. Se o banco tiver sido criado antes do controle manual, execute também `supabase/migrations/202612240002_admin_manual.sql` e `supabase/migrations/202612240003_admin_queue.sql`.
 6. Em **Project Settings → API**, copie:
    - Project URL;
    - chave pública `anon`/`publishable`.
