@@ -1,0 +1,645 @@
+import {
+  activeLocation,
+  addPlayer,
+  createInitialState,
+  identifyPlayer,
+  joinQueue,
+  leaveQueue,
+  playerById,
+  playerFromToken,
+  recordSetWinner,
+  resetDemo,
+  resetTable,
+  startMatch,
+  tableById,
+  tableByNumber,
+  undoLast,
+} from './core.js';
+
+const config = window.APP_CONFIG || {};
+const supabaseConfigured = Boolean(config.supabaseUrl && config.supabaseAnonKey);
+const DEMO_STATE_KEY = 'tenis-de-mesa-demo-state-v1';
+const DEVICE_TOKEN_KEY = 'tenis-de-mesa-device-token-v1';
+
+let state = null;
+let supabase = null;
+let supabaseSession = null;
+let selectedQueueTable = null;
+let playerSearch = '';
+let selectedPlayerId = '';
+let refreshTimer = null;
+
+const app = document.querySelector('#app');
+const toast = document.querySelector('#toast');
+const modeBadge = document.querySelector('#mode-badge');
+const channel = 'BroadcastChannel' in window ? new BroadcastChannel('tenis-de-mesa-demo') : null;
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;');
+}
+
+function showToast(message, isError = false) {
+  toast.textContent = message;
+  toast.className = `toast show${isError ? ' error' : ''}`;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { toast.className = 'toast'; }, 4200);
+}
+
+function route() {
+  const raw = location.hash.replace(/^#\/?/, '') || 'tv';
+  const [path, queryString = ''] = raw.split('?');
+  return { path: path || 'tv', params: new URLSearchParams(queryString) };
+}
+
+function playerName(playerId) {
+  return playerById(state, playerId)?.name || '—';
+}
+
+function statusLabel(status) {
+  return {
+    livre: 'Livre',
+    aguardando: 'Aguardando adversário',
+    chamados: 'Jogadores chamados',
+    jogando: 'Jogando',
+  }[status] || status;
+}
+
+function loadDemoState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEMO_STATE_KEY));
+    if (saved?.version === 1 && Array.isArray(saved.tables)) return saved;
+  } catch { /* usa estado inicial */ }
+  return createInitialState();
+}
+
+function saveDemoState(broadcast = true) {
+  localStorage.setItem(DEMO_STATE_KEY, JSON.stringify(state));
+  if (broadcast) channel?.postMessage({ type: 'state-updated' });
+}
+
+async function initSupabase() {
+  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+  supabase = createClient(config.supabaseUrl, config.supabaseAnonKey);
+  const { data } = await supabase.auth.getSession();
+  supabaseSession = data.session;
+  supabase.auth.onAuthStateChange((_event, session) => {
+    supabaseSession = session;
+    render();
+  });
+  await refreshSupabaseState();
+  supabase
+    .channel('tenis-de-mesa-publico')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'game_tables' }, scheduleRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'queue_entries' }, scheduleRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'player_active_states' }, scheduleRefresh)
+    .subscribe();
+  setInterval(scheduleRefresh, 20000);
+}
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    try {
+      await refreshSupabaseState();
+      render();
+    } catch (error) {
+      console.error(error);
+    }
+  }, 250);
+}
+
+async function refreshSupabaseState() {
+  const { data, error } = await supabase.rpc('get_public_state', { p_club_slug: config.clubSlug || 'demo' });
+  if (error) throw error;
+  state = data;
+}
+
+async function rpc(name, args = {}) {
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) throw new Error(error.message);
+  await refreshSupabaseState();
+  return data;
+}
+
+function requireSupabaseLogin() {
+  if (supabaseConfigured && !supabaseSession) {
+    throw new Error('Entre como administrador/árbitro na tela Administração para usar o controle no modo Supabase.');
+  }
+}
+
+const service = {
+  async identify(playerId, pin) {
+    if (!supabaseConfigured) {
+      const result = identifyPlayer(state, playerId, pin);
+      saveDemoState();
+      return result;
+    }
+    return rpc('identify_player', {
+      p_club_slug: config.clubSlug || 'demo',
+      p_player_id: playerId,
+      p_pin: pin,
+    });
+  },
+  async join(table, transfer = false) {
+    const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (!token) throw new Error('Identifique-se primeiro.');
+    if (!supabaseConfigured) {
+      const player = playerFromToken(state, token);
+      if (!player) throw new Error('Este celular não está mais vinculado. Identifique-se novamente.');
+      const result = joinQueue(state, player.id, table.id, { transfer });
+      saveDemoState();
+      return result;
+    }
+    return rpc('join_queue', { p_token: token, p_table_id: table.id, p_transfer: transfer });
+  },
+  async leave() {
+    const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (!token) throw new Error('Identifique-se primeiro.');
+    if (!supabaseConfigured) {
+      const player = playerFromToken(state, token);
+      if (!player) throw new Error('Este celular não está mais vinculado.');
+      const result = leaveQueue(state, player.id);
+      saveDemoState();
+      return result;
+    }
+    return rpc('leave_queue', { p_token: token });
+  },
+  async start(table) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = startMatch(state, table.id);
+      saveDemoState();
+      return result;
+    }
+    return rpc('start_match', { p_table_id: table.id });
+  },
+  async record(table, side) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = recordSetWinner(state, table.id, side);
+      saveDemoState();
+      return result;
+    }
+    return rpc('record_set_winner', {
+      p_table_id: table.id,
+      p_side: side,
+      p_event_key: crypto.randomUUID(),
+    });
+  },
+  async undo() {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = undoLast(state);
+      saveDemoState();
+      return result;
+    }
+    return rpc('undo_last_record', { p_club_slug: config.clubSlug || 'demo' });
+  },
+  async addPlayer(name, pin) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const player = addPlayer(state, name, pin);
+      saveDemoState();
+      return { message: `${player.name} cadastrado.` };
+    }
+    return rpc('admin_add_player', {
+      p_club_slug: config.clubSlug || 'demo',
+      p_name: name,
+      p_pin: pin,
+    });
+  },
+  async updateThreshold(value) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      state.settings.queueThreshold = Number(value);
+      saveDemoState();
+      return { message: 'Configuração salva.' };
+    }
+    return rpc('admin_update_settings', {
+      p_club_slug: config.clubSlug || 'demo',
+      p_queue_threshold: Number(value),
+    });
+  },
+  async resetTable(table) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = resetTable(state, table.id);
+      saveDemoState();
+      return result;
+    }
+    return rpc('admin_reset_table', { p_table_id: table.id });
+  },
+};
+
+function rememberedPlayer() {
+  const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+  if (!token || !state) return null;
+  if (!supabaseConfigured) return playerFromToken(state, token);
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${DEVICE_TOKEN_KEY}-player`) || 'null');
+    return saved?.id ? playerById(state, saved.id) || saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function queueHtml(table) {
+  if (!table.queue.length) return '<p class="empty">Ninguém aguardando.</p>';
+  return `<ol class="queue-list">${table.queue.map((id, index) => `
+    <li><b>${index + 1}º</b> ${escapeHtml(playerName(id))}</li>`).join('')}</ol>`;
+}
+
+function tableCard(table, { control = false } = {}) {
+  const left = playerName(table.leftPlayerId);
+  const right = playerName(table.rightPlayerId);
+  return `
+    <article class="table-card ${control ? 'control-card' : ''}">
+      <div class="table-head">
+        <h2>${escapeHtml(table.name)}</h2>
+        <span class="status ${escapeHtml(table.status)}">${statusLabel(table.status)}</span>
+      </div>
+      <div class="scoreboard">
+        <section class="player-side left">
+          <small>Esquerda</small>
+          <div class="player-name">${escapeHtml(left)}</div>
+          <div class="sets">${table.leftSets}</div>
+        </section>
+        <div class="net" aria-hidden="true"></div>
+        <section class="player-side right">
+          <small>Direita</small>
+          <div class="player-name">${escapeHtml(right)}</div>
+          <div class="sets">${table.rightSets}</div>
+        </section>
+      </div>
+      <div class="table-message">${escapeHtml(table.lastMessage || '')}</div>
+      <div class="queue-box">
+        <h3>Fila (${table.queue.length})</h3>
+        ${queueHtml(table)}
+      </div>
+      ${control ? `
+        <div class="actions" style="margin-top:1rem">
+          <button class="btn orange" data-action="start" data-table="${table.id}" ${table.status === 'chamados' ? '' : 'disabled'}>
+            Confirmar entrada e iniciar
+          </button>
+        </div>
+        <div class="set-buttons">
+          <button class="set-button left" data-action="record" data-table="${table.id}" data-side="left" ${table.status === 'jogando' ? '' : 'disabled'}>
+            <small>Venceu o set</small><strong>${escapeHtml(left)}</strong><span>${table.leftSets}</span>
+          </button>
+          <button class="set-button right" data-action="record" data-table="${table.id}" data-side="right" ${table.status === 'jogando' ? '' : 'disabled'}>
+            <small>Venceu o set</small><strong>${escapeHtml(right)}</strong><span>${table.rightSets}</span>
+          </button>
+        </div>` : ''}
+    </article>`;
+}
+
+function hero(eyebrow, title, text) {
+  return `<section class="hero"><div>
+    <div class="eyebrow">${escapeHtml(eyebrow)}</div>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(text)}</p>
+  </div></section>`;
+}
+
+function renderTv() {
+  app.innerHTML = `
+    ${hero(state.club?.name || 'Clube', 'Mesas e filas', 'Placar de sets do rodízio, jogadores chamados e ordem de espera das quatro mesas.')}
+    <section class="tables-grid">${state.tables.map((table) => tableCard(table)).join('')}</section>`;
+}
+
+function renderControl() {
+  app.innerHTML = `
+    ${hero('Controle do rodízio', 'Botões grandes', 'Confirme a entrada dos jogadores e toque no lado que venceu cada set.')}
+    ${supabaseConfigured && !supabaseSession ? '<div class="notice" style="margin-bottom:1rem">No modo Supabase, o controle exige login de administrador/árbitro na tela Administração.</div>' : ''}
+    <div class="actions" style="margin-bottom:1rem">
+      <button class="btn secondary" data-action="undo">Desfazer último set</button>
+      <a class="btn ghost" href="#/tv" style="text-decoration:none">Abrir tela da TV</a>
+    </div>
+    <section class="control-grid">${state.tables.map((table) => tableCard(table, { control: true })).join('')}</section>`;
+}
+
+function filteredPlayers() {
+  const term = playerSearch.trim().toLocaleLowerCase('pt-BR');
+  return state.players
+    .filter((player) => player.active !== false)
+    .filter((player) => !term || player.name.toLocaleLowerCase('pt-BR').includes(term))
+    .slice(0, 30);
+}
+
+function renderQueue(params) {
+  const mesaParam = Number(params.get('mesa'));
+  if (mesaParam && tableByNumber(state, mesaParam)) selectedQueueTable = mesaParam;
+  if (!selectedQueueTable) selectedQueueTable = 1;
+  const table = tableByNumber(state, selectedQueueTable);
+  const player = rememberedPlayer();
+  const active = player ? activeLocation(state, player.id) : null;
+
+  const identification = player ? `
+    <div class="notice success">
+      <strong>Olá, ${escapeHtml(player.name)}.</strong><br>
+      ${active
+        ? `Você está ${active.type} na Mesa ${active.tableNumber}${active.position ? `, posição ${active.position}` : ''}.`
+        : 'Este celular já está vinculado a você. Não precisa fazer login novamente.'}
+    </div>
+    <div class="actions">
+      ${active && String(active.tableId) !== String(table.id) && active.type === 'aguardando'
+        ? `<button class="btn orange" data-action="join" data-transfer="true">Transferir para a ${escapeHtml(table.name)}</button>` : ''}
+      ${!active ? `<button class="btn orange" data-action="join">Entrar na fila da ${escapeHtml(table.name)}</button>` : ''}
+      ${active && String(active.tableId) === String(table.id)
+        ? `<button class="btn secondary" disabled>Você já está nesta mesa</button>` : ''}
+      ${active && active.type !== 'jogando' ? '<button class="btn danger" data-action="leave">Sair da fila/mesa</button>' : ''}
+      <button class="btn ghost" data-action="forget-device">Não sou ${escapeHtml(player.name)}</button>
+    </div>` : `
+    <form id="identify-form" class="form-grid">
+      <div class="notice">Primeira vez neste celular: selecione seu nome cadastrado e informe seu código pessoal de 4 números. Depois, o celular fica lembrado.</div>
+      <label>Buscar seu nome
+        <input id="player-search" type="search" autocomplete="off" placeholder="Digite as primeiras letras" value="${escapeHtml(playerSearch)}">
+      </label>
+      <label>Seu nome
+        <select id="player-select" required>
+          <option value="">Selecione…</option>
+          ${filteredPlayers().map((item) => `<option value="${item.id}" ${String(item.id) === String(selectedPlayerId) ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Código pessoal de 4 números
+        <input class="pin-input" name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required placeholder="••••">
+      </label>
+      <button class="btn orange" type="submit">Identificar e continuar</button>
+      ${!supabaseConfigured ? '<p class="muted">Demonstração: Ana Clara usa 1111, Bruno 2222, Carla 3333 e assim por diante.</p>' : ''}
+    </form>`;
+
+  app.innerHTML = `
+    ${hero('Entrada por QR Code', table.name, 'Escolha a mesa, identifique-se uma única vez e entre na fila. O sistema impede inscrição simultânea em várias mesas.')}
+    <section class="two-columns">
+      <div class="panel form-grid">
+        <div>
+          <h2>Qual mesa você escolheu?</h2>
+          <div class="big-choice">
+            ${state.tables.map((item) => `
+              <button data-action="choose-table" data-number="${item.number}" class="${item.number === table.number ? 'selected' : ''}">
+                Mesa ${item.number}<br><small>${item.queue.length} na fila</small>
+              </button>`).join('')}
+          </div>
+        </div>
+        ${identification}
+      </div>
+      <div>${tableCard(table)}</div>
+    </section>`;
+
+  document.querySelector('#player-search')?.addEventListener('input', (event) => {
+    playerSearch = event.target.value;
+    const select = document.querySelector('#player-select');
+    select.innerHTML = '<option value="">Selecione…</option>' + filteredPlayers()
+      .map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('');
+  });
+  document.querySelector('#identify-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const playerId = document.querySelector('#player-select').value;
+    const pin = new FormData(event.currentTarget).get('pin');
+    await runAction(async () => {
+      const result = await service.identify(playerId, pin);
+      localStorage.setItem(DEVICE_TOKEN_KEY, result.token);
+      localStorage.setItem(`${DEVICE_TOKEN_KEY}-player`, JSON.stringify(result.player));
+      return { message: `Celular vinculado a ${result.player.name}. Agora toque para entrar na fila.` };
+    });
+  });
+}
+
+function queueUrl(table) {
+  return `${location.origin}${location.pathname}#/fila?mesa=${table.number}`;
+}
+
+function renderAdmin() {
+  const history = state.history || [];
+  app.innerHTML = `
+    ${hero('Administração simples', 'Clube e configurações', 'Cadastre jogadores, ajuste a regra do 1 a 1, imprima os QR Codes e reinicie mesas quando necessário.')}
+    <section class="two-columns">
+      <div class="form-grid">
+        <div class="panel form-grid">
+          <h2>Acesso administrativo</h2>
+          ${supabaseConfigured
+            ? (supabaseSession
+              ? `<p class="notice success">Conectado como ${escapeHtml(supabaseSession.user.email)}.</p>
+                 <button class="btn secondary" data-action="logout">Sair</button>`
+              : `<form id="login-form" class="form-grid">
+                   <label>E-mail <input name="email" type="email" autocomplete="username" required></label>
+                   <label>Senha <input name="password" type="password" autocomplete="current-password" required></label>
+                   <button class="btn" type="submit">Entrar</button>
+                 </form>`)
+            : '<p class="notice">Modo demonstração local: administração liberada somente neste navegador.</p>'}
+        </div>
+
+        <form id="add-player-form" class="panel form-grid">
+          <h2>Cadastrar jogador</h2>
+          <label>Nome <input name="name" required maxlength="80" placeholder="Nome ou apelido"></label>
+          <label>Código pessoal de 4 números
+            <input name="pin" class="pin-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required placeholder="••••">
+          </label>
+          <button class="btn orange" type="submit">Cadastrar</button>
+        </form>
+
+        <form id="settings-form" class="panel form-grid">
+          <h2>Regra do 1 a 1</h2>
+          <label>Quantidade mínima na fila para os dois saírem após o set decisivo
+            <input name="threshold" type="number" min="0" max="30" value="${Number(state.settings.queueThreshold ?? 2)}" required>
+          </label>
+          <p class="muted">Padrão do MVP: 2 pessoas aguardando.</p>
+          <button class="btn" type="submit">Salvar configuração</button>
+        </form>
+
+        <div class="panel">
+          <h2>Jogadores cadastrados (${state.players.length})</h2>
+          <ul class="player-list">${state.players.map((player) => `<li>${escapeHtml(player.name)}</li>`).join('')}</ul>
+          ${!supabaseConfigured ? '<button class="btn danger" data-action="reset-demo">Reiniciar demonstração</button>' : ''}
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="panel">
+          <h2>QR Codes das mesas</h2>
+          <p class="muted">Imprima e fixe um QR Code em cada mesa. O link já abre a fila da mesa correta.</p>
+          <div class="qr-grid">
+            ${state.tables.map((table) => `
+              <article class="panel qr-card">
+                <h3>${escapeHtml(table.name)}</h3>
+                <div class="qr-placeholder" data-qr="${escapeHtml(queueUrl(table))}">Gerando QR Code…</div>
+                <code>${escapeHtml(queueUrl(table))}</code>
+                <div class="actions" style="justify-content:center">
+                  <button class="btn secondary" data-action="copy-link" data-link="${escapeHtml(queueUrl(table))}">Copiar link</button>
+                  <button class="btn ghost" data-action="reset-table" data-table="${table.id}">Reiniciar mesa</button>
+                </div>
+              </article>`).join('')}
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Histórico recente</h2>
+          ${history.length ? `<ul class="history">${history.slice(0, 12).map((item) => `
+            <li><strong>Mesa ${item.tableNumber}:</strong> ${escapeHtml(playerName(item.winnerId))} venceu ${escapeHtml(playerName(item.loserId))} por ${escapeHtml(item.score)}${item.bothLeave ? ' — os dois saíram' : ''}</li>`).join('')}</ul>`
+            : '<p class="empty">Nenhuma partida encerrada ainda.</p>'}
+        </div>
+      </div>
+    </section>`;
+
+  document.querySelector('#login-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    await runAction(async () => {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: data.get('email'),
+        password: data.get('password'),
+      });
+      if (error) throw error;
+      return { message: 'Login administrativo realizado.' };
+    });
+  });
+  document.querySelector('#add-player-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    await runAction(() => service.addPlayer(data.get('name'), data.get('pin')));
+  });
+  document.querySelector('#settings-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    await runAction(() => service.updateThreshold(data.get('threshold')));
+  });
+  drawQrCodes();
+}
+
+async function drawQrCodes() {
+  const placeholders = [...document.querySelectorAll('[data-qr]')];
+  if (!placeholders.length) return;
+  try {
+    if (!window.QRCode) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js';
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    placeholders.forEach((element) => {
+      const text = element.dataset.qr;
+      element.textContent = '';
+      new window.QRCode(element, { text, width: 240, height: 240, correctLevel: window.QRCode.CorrectLevel.M });
+    });
+  } catch {
+    placeholders.forEach((element) => { element.textContent = element.dataset.qr; });
+  }
+}
+
+async function runAction(action) {
+  try {
+    const result = await action();
+    render();
+    showToast(result?.message || 'Pronto.');
+    return result;
+  } catch (error) {
+    console.error(error);
+    showToast(error.message || 'Não foi possível concluir.', true);
+    render();
+    return null;
+  }
+}
+
+function render() {
+  if (!state) return;
+  const { path, params } = route();
+  document.querySelectorAll('[data-route]').forEach((link) => {
+    link.classList.toggle('active', link.dataset.route === path);
+  });
+  if (path === 'controle') renderControl();
+  else if (path === 'fila') renderQueue(params);
+  else if (path === 'admin') renderAdmin();
+  else renderTv();
+}
+
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const action = button.dataset.action;
+  const table = button.dataset.table ? tableById(state, button.dataset.table) : null;
+
+  if (action === 'choose-table') {
+    selectedQueueTable = Number(button.dataset.number);
+    location.hash = `#/fila?mesa=${selectedQueueTable}`;
+    render();
+  } else if (action === 'join') {
+    const currentTable = tableByNumber(state, selectedQueueTable);
+    await runAction(() => service.join(currentTable, button.dataset.transfer === 'true'));
+  } else if (action === 'leave') {
+    await runAction(() => service.leave());
+  } else if (action === 'forget-device') {
+    localStorage.removeItem(DEVICE_TOKEN_KEY);
+    localStorage.removeItem(`${DEVICE_TOKEN_KEY}-player`);
+    render();
+    showToast('Vínculo removido deste celular.');
+  } else if (action === 'start') {
+    await runAction(() => service.start(table));
+  } else if (action === 'record') {
+    await runAction(() => service.record(table, button.dataset.side));
+  } else if (action === 'undo') {
+    await runAction(() => service.undo());
+  } else if (action === 'reset-table') {
+    if (confirm(`Reiniciar ${table.name} e liberar jogadores/fila?`)) {
+      await runAction(() => service.resetTable(table));
+    }
+  } else if (action === 'reset-demo') {
+    if (confirm('Apagar os dados da demonstração neste navegador e voltar ao início?')) {
+      resetDemo(state);
+      localStorage.removeItem(DEVICE_TOKEN_KEY);
+      localStorage.removeItem(`${DEVICE_TOKEN_KEY}-player`);
+      saveDemoState();
+      render();
+      showToast('Demonstração reiniciada.');
+    }
+  } else if (action === 'copy-link') {
+    await navigator.clipboard.writeText(button.dataset.link);
+    showToast('Link da mesa copiado.');
+  } else if (action === 'logout') {
+    await supabase.auth.signOut();
+    render();
+  }
+});
+
+window.addEventListener('hashchange', render);
+window.addEventListener('storage', (event) => {
+  if (!supabaseConfigured && event.key === DEMO_STATE_KEY) {
+    state = loadDemoState();
+    render();
+  }
+});
+channel?.addEventListener('message', () => {
+  if (!supabaseConfigured) {
+    state = loadDemoState();
+    render();
+  }
+});
+
+async function boot() {
+  try {
+    if (supabaseConfigured) {
+      modeBadge.textContent = 'Supabase conectado';
+      modeBadge.classList.add('online');
+      await initSupabase();
+    } else {
+      modeBadge.textContent = 'Demonstração local';
+      state = loadDemoState();
+      saveDemoState(false);
+    }
+    render();
+  } catch (error) {
+    console.error(error);
+    modeBadge.textContent = 'Erro de conexão';
+    app.innerHTML = `<section class="panel"><h1>Não foi possível carregar</h1>
+      <p class="notice">${escapeHtml(error.message)}</p>
+      <p class="muted">Confira assets/config.js, a migração SQL e o seed no Supabase.</p></section>`;
+  }
+}
+
+boot();
