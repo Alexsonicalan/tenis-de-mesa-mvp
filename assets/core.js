@@ -1059,3 +1059,141 @@ export function generateChampionship(players, options = {}) {
   }
   return { plan, groups, matches, bracket: buildBracket(slots) };
 }
+
+// Campeonato salvo: grupos, resultados, classificação e chave que avança.
+export function createChampionship(players, { name = 'Campeonato', setsToWin = 3, id } = {}) {
+  const generated = generateChampionship(players);
+  if (generated.plan.format === 'cancelada') {
+    throw new Error(generated.plan.message);
+  }
+  const championship = {
+    id: id || `camp-${Date.now()}`,
+    name,
+    createdAt: new Date().toISOString(),
+    setsToWin,
+    status: 'grupos',
+    plan: generated.plan,
+    groups: generated.groups,
+    groupMatches: generated.matches.map((match, index) => ({
+      ...match, id: `g${index + 1}`, winnerId: null,
+      leftSets: null, rightSets: null, setScores: [],
+    })),
+    bracket: generated.bracket,
+    championId: null,
+    championName: null,
+  };
+  if (!championship.bracket) championship.status = 'grupo-unico';
+  if (generated.plan.format === 'eliminatoria') championship.status = 'eliminatoria';
+  advanceBracketByes(championship);
+  return championship;
+}
+
+function bracketMatch(championship, roundIndex, matchNumber) {
+  return championship.bracket?.rounds?.[roundIndex]?.matches
+    ?.find((match) => match.match === matchNumber);
+}
+
+function propagateWinner(championship, roundIndex, match) {
+  const winnerSide = match.left.playerId === match.winnerId ? match.left : match.right;
+  match.winnerLabel = winnerSide.label;
+  const next = bracketMatch(championship, roundIndex + 1, Math.ceil(match.match / 2));
+  if (!next) {
+    championship.championId = match.winnerId;
+    championship.championName = winnerSide.label;
+    championship.status = 'encerrado';
+    return;
+  }
+  const slot = match.match % 2 === 1 ? 'left' : 'right';
+  next[slot] = { label: winnerSide.label, playerId: match.winnerId };
+}
+
+export function advanceBracketByes(championship) {
+  if (!championship.bracket) return championship;
+  championship.bracket.rounds.forEach((round, roundIndex) => {
+    for (const match of round.matches) {
+      if (match.winnerId) continue;
+      const byeWinner = match.left.bye && match.right.playerId ? match.right
+        : match.right.bye && match.left.playerId ? match.left : null;
+      if (byeWinner) {
+        match.winnerId = byeWinner.playerId;
+        propagateWinner(championship, roundIndex, match);
+      }
+    }
+  });
+  return championship;
+}
+
+export function championshipStandings(championship) {
+  return championship.groups.map((group) => ({
+    group: group.name,
+    rows: computeGroupStandings(
+      group.players,
+      championship.groupMatches.filter((match) => match.group === group.name),
+    ),
+  }));
+}
+
+function fillBracketFromGroups(championship) {
+  if (!championship.bracket) return;
+  const standings = championshipStandings(championship);
+  for (const round of championship.bracket.rounds) {
+    for (const match of round.matches) {
+      for (const side of ['left', 'right']) {
+        const slot = match[side];
+        const found = /^(\d+)º do (Grupo .+)$/.exec(slot.label || '');
+        if (!found || slot.playerId) continue;
+        const row = standings.find((item) => item.group === found[2])
+          ?.rows[Number(found[1]) - 1];
+        if (row) match[side] = { label: `${found[1]}º ${found[2]} — ${row.name}`, playerId: row.id };
+      }
+    }
+  }
+  advanceBracketByes(championship);
+}
+
+function validateScore(leftSets, rightSets, setsToWin) {
+  if (!Number.isInteger(leftSets) || !Number.isInteger(rightSets)
+      || leftSets < 0 || rightSets < 0 || leftSets === rightSets) {
+    throw new Error('Placar de sets inválido: alguém precisa vencer.');
+  }
+  if (Math.max(leftSets, rightSets) < setsToWin) {
+    throw new Error(`Quem vence precisa chegar a ${setsToWin} sets (melhor de ${setsToWin * 2 - 1}).`);
+  }
+}
+
+export function recordChampionshipGroupResult(championship, matchId, leftSets, rightSets, setScores = []) {
+  const match = championship.groupMatches.find((item) => item.id === matchId);
+  if (!match) throw new Error('Jogo do grupo não encontrado.');
+  validateScore(leftSets, rightSets, championship.setsToWin);
+  match.leftSets = leftSets;
+  match.rightSets = rightSets;
+  match.setScores = setScores;
+  match.winnerId = leftSets > rightSets ? match.leftId : match.rightId;
+  const groupsDone = championship.groupMatches.every((item) => item.winnerId);
+  if (groupsDone && championship.bracket) {
+    championship.status = 'eliminatoria';
+    fillBracketFromGroups(championship);
+  }
+  if (groupsDone && !championship.bracket) {
+    const champion = championshipStandings(championship)[0]?.rows[0];
+    championship.championId = champion?.id || null;
+    championship.championName = champion?.name || null;
+    championship.status = 'encerrado';
+  }
+  return championship;
+}
+
+export function recordChampionshipBracketResult(championship, roundIndex, matchNumber, leftSets, rightSets, setScores = []) {
+  const match = bracketMatch(championship, roundIndex, matchNumber);
+  if (!match) throw new Error('Jogo da chave não encontrado.');
+  if (!match.left.playerId || !match.right.playerId) {
+    throw new Error('Aguardando os classificados deste jogo.');
+  }
+  validateScore(leftSets, rightSets, championship.setsToWin);
+  match.leftSets = leftSets;
+  match.rightSets = rightSets;
+  match.setScores = setScores;
+  match.winnerId = leftSets > rightSets ? match.left.playerId : match.right.playerId;
+  propagateWinner(championship, roundIndex, match);
+  return championship;
+}
