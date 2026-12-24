@@ -5,6 +5,7 @@ import {
   adminAssignPlayers,
   adminDefineWinner,
   adminRemoveFromQueue,
+  adminSetSetsToWin,
   createInitialState,
   decideContinueQueue,
   declinePendingDecision,
@@ -217,6 +218,22 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(result.winnerId, 'p02');
   assert.equal(result.loserId, 'p01');
   assert.throws(() => adminDefineWinner(state, 1, 'left', 4, 4));
+}
+
+// Formato melhor de 7: vence quem chegar primeiro a 4; nunca 4 a 4.
+{
+  const state = createInitialState();
+  adminAssignPlayers(state, 1, 'p01', 'p02');
+  adminSetSetsToWin(state, 1, 4);
+  for (const side of ['left','right','left','right','left','right']) {
+    assert.equal(recordSetWinner(state, 1, side).finished, false);
+  }
+  assert.equal(state.tables[0].leftSets, 3);
+  assert.equal(state.tables[0].rightSets, 3);
+  const result = recordSetWinner(state, 1, 'left');
+  assert.equal(result.finished, true);
+  assert.equal(result.score, '4 a 3');
+  assert.equal(result.winnerId, 'p01');
 }
 
 console.log('Todos os testes da lógica principal passaram.');
