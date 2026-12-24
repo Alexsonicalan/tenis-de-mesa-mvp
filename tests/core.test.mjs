@@ -27,6 +27,10 @@ import {
   planChampionship,
   generateChampionship,
   computeGroupStandings,
+  createChampionship,
+  recordChampionshipGroupResult,
+  recordChampionshipBracketResult,
+  championshipStandings,
 } from '../assets/core.js';
 
 function setupMatch(queueIds = []) {
@@ -310,6 +314,29 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
     ],
   );
   assert.equal(standings[0].id, 'y'); // empate triplo: razão de sets decide
+}
+
+// Campeonato salvo: grupos, classificação, chave e campeão.
+{
+  const players = Array.from({ length: 8 }, (_, i) => ({ id: `a${i + 1}`, name: `Atleta ${i + 1}` }));
+  const championship = createChampionship(players, { name: 'Teste', setsToWin: 2 });
+  assert.equal(championship.groups.length, 2);
+  for (const match of championship.groupMatches) {
+    recordChampionshipGroupResult(championship, match.id, 2, 0, [{ left: 11, right: 5 }, { left: 11, right: 7 }]);
+  }
+  assert.equal(championship.status, 'eliminatoria');
+  const standings = championshipStandings(championship);
+  assert.equal(standings[0].rows[0].wins, 3);
+  const semi = championship.bracket.rounds[0];
+  assert.equal(semi.phase, 'Semifinais');
+  assert.ok(semi.matches.every((match) => match.left.playerId && match.right.playerId));
+  recordChampionshipBracketResult(championship, 0, 1, 2, 1, []);
+  recordChampionshipBracketResult(championship, 0, 2, 0, 2, []);
+  const final = championship.bracket.rounds[1].matches[0];
+  assert.ok(final.left.playerId && final.right.playerId);
+  recordChampionshipBracketResult(championship, 1, 1, 2, 0, []);
+  assert.equal(championship.status, 'encerrado');
+  assert.ok(championship.championName);
 }
 
 console.log('Todos os testes da lógica principal passaram.');
