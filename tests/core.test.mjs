@@ -6,6 +6,7 @@ import {
   adminDefineWinner,
   adminRemoveFromQueue,
   adminSetSetsToWin,
+  adminSetTableModule,
   createInitialState,
   decideContinueQueue,
   declinePendingDecision,
@@ -20,6 +21,9 @@ import {
   startMatch,
   tableByNumber,
   undoLast,
+  computeStats,
+  recordPoint,
+  undoPoint,
 } from '../assets/core.js';
 
 function setupMatch(queueIds = []) {
@@ -234,6 +238,33 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(result.finished, true);
   assert.equal(result.score, '4 a 3');
   assert.equal(result.winnerId, 'p01');
+}
+
+// Módulo competição: pontos por set, 11 com vantagem de 2, dashboard.
+{
+  const state = createInitialState();
+  adminAssignPlayers(state, 1, 'p01', 'p02');
+  adminSetTableModule(state, 1, 'competicao');
+  adminSetSetsToWin(state, 1, 2);
+  for (let i = 0; i < 9; i++) recordPoint(state, 1, 'right');
+  for (let i = 0; i < 10; i++) recordPoint(state, 1, 'left');
+  let result = recordPoint(state, 1, 'left'); // 11 a 9 fecha o set
+  assert.equal(result.setFinished, true);
+  assert.equal(result.setScore, '11 a 9');
+  for (let i = 0; i < 10; i++) { recordPoint(state, 1, 'left'); recordPoint(state, 1, 'right'); }
+  result = recordPoint(state, 1, 'left'); // 11 a 10 não fecha
+  assert.equal(result.setFinished, false);
+  result = recordPoint(state, 1, 'left'); // 12 a 10 fecha e encerra 2 a 0
+  assert.equal(result.finished, true);
+  assert.equal(result.score, '2 a 0');
+  const stats = computeStats(state.history, state.players, 'competicao');
+  assert.equal(stats.totalMatches, 1);
+  const ana = stats.ranking.find((row) => row.id === 'p01');
+  assert.equal(ana.wins, 1);
+  assert.equal(ana.setsWon, 2);
+  assert.equal(ana.pointsWon, 23);
+  assert.equal(ana.pointsLost, 19);
+  assert.equal(stats.pairs[0].aWins + stats.pairs[0].bWins, 1);
 }
 
 console.log('Todos os testes da lógica principal passaram.');
