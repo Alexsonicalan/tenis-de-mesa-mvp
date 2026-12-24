@@ -55,6 +55,17 @@ export function createInitialState() {
   };
 }
 
+export function syncDemoPlayers(state) {
+  const existing = new Set(state.players.map((player) => player.id));
+  for (const [id, name, pin] of DEMO_PLAYERS) {
+    if (!existing.has(id)) {
+      state.players.push({ id, name, pinHash: hashPin(pin, id), active: true });
+    }
+  }
+  state.players.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return state;
+}
+
 export function playerById(state, playerId) {
   return state.players.find((player) => player.id === playerId) || null;
 }
@@ -310,6 +321,73 @@ export function recordSetWinner(state, tableId, side) {
 
   table.lastMessage = `Set registrado: ${table.leftSets} a ${table.rightSets}`;
   return { ok: true, finished: false, score: `${table.leftSets} a ${table.rightSets}` };
+}
+
+export function adminAssignPlayers(state, tableId, leftPlayerId, rightPlayerId) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (!leftPlayerId || !rightPlayerId) throw new Error('Escolha os dois atletas.');
+  if (String(leftPlayerId) === String(rightPlayerId)) throw new Error('Escolha dois atletas diferentes.');
+  const left = playerById(state, leftPlayerId);
+  const right = playerById(state, rightPlayerId);
+  if (!left || !right) throw new Error('Atleta não encontrado.');
+
+  state.undoStack.push(snapshot(state));
+  state.undoStack = state.undoStack.slice(-20);
+
+  // O administrador pode mover atletas: remove os escolhidos de filas e de
+  // outras mesas para manter um único estado ativo por atleta.
+  for (const item of state.tables) {
+    item.queue = item.queue.filter((id) => ![left.id, right.id].includes(id));
+    if (String(item.id) !== String(table.id)) {
+      if (item.leftPlayerId === left.id || item.leftPlayerId === right.id) item.leftPlayerId = null;
+      if (item.rightPlayerId === left.id || item.rightPlayerId === right.id) item.rightPlayerId = null;
+      item.leftSets = 0;
+      item.rightSets = 0;
+      item.bothLeaveAfterDecider = false;
+      fillTableFromQueue(item);
+    }
+  }
+  state.returnGroups.forEach((group) => {
+    if ([left.id, right.id].includes(group.winnerId) || [left.id, right.id].includes(group.loserId)) {
+      group.active = false;
+    }
+  });
+
+  table.leftPlayerId = left.id;
+  table.rightPlayerId = right.id;
+  table.leftSets = 0;
+  table.rightSets = 0;
+  table.bothLeaveAfterDecider = false;
+  table.status = 'chamados';
+  table.lastMessage = 'Atletas definidos pelo administrador';
+  return { ok: true, message: `${left.name} e ${right.name} colocados na ${table.name}.` };
+}
+
+export function adminDefineWinner(state, tableId, winnerSide, loserSets = 0) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (!['left', 'right'].includes(winnerSide)) throw new Error('Lado inválido.');
+  if (!table.leftPlayerId || !table.rightPlayerId) throw new Error('Coloque dois atletas na mesa primeiro.');
+  const cleanLoserSets = Number(loserSets);
+  if (![0, 1].includes(cleanLoserSets)) throw new Error('Placar inválido. Use 2 a 0 ou 2 a 1.');
+
+  state.undoStack.push(snapshot(state));
+  state.undoStack = state.undoStack.slice(-20);
+
+  table.leftSets = winnerSide === 'left' ? 2 : cleanLoserSets;
+  table.rightSets = winnerSide === 'right' ? 2 : cleanLoserSets;
+  table.bothLeaveAfterDecider = cleanLoserSets === 1
+    && table.queue.length >= Number(state.settings.queueThreshold || 2);
+  const result = finishMatch(state, table, winnerSide);
+  const winner = playerById(state, result.winnerId);
+  const loser = playerById(state, result.loserId);
+  return {
+    ok: true,
+    finished: true,
+    ...result,
+    message: `${winner?.name || 'Vencedor'} ganhou de ${loser?.name || 'perdedor'} por 2 a ${cleanLoserSets}.`,
+  };
 }
 
 export function undoLast(state) {
