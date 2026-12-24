@@ -6,6 +6,8 @@ import {
   adminDefineWinner,
   adminRemoveFromQueue,
   adminSetSetsToWin,
+  adminSetTableModule,
+  computeStats,
   createInitialState,
   decideContinueQueue,
   declinePendingDecision,
@@ -16,6 +18,7 @@ import {
   playerById,
   playerFromToken,
   recordOwnSetWinner,
+  recordPoint,
   recordSetWinner,
   resetDemo,
   resetTable,
@@ -25,6 +28,7 @@ import {
   tableByNumber,
   undoLast,
   undoOwnLast,
+  undoPoint,
 } from './core.js';
 
 const config = window.APP_CONFIG || {};
@@ -33,6 +37,7 @@ const DEMO_STATE_KEY = 'tenis-de-mesa-demo-state-v1';
 const DEVICE_TOKEN_KEY = 'tenis-de-mesa-device-token-v1';
 
 let state = null;
+let dashboardFilter = 'todos';
 let supabase = null;
 let supabaseSession = null;
 let selectedQueueTable = null;
@@ -346,6 +351,33 @@ const service = {
       p_sets_to_win: Number(setsToWin),
     });
   },
+  async setTableModule(table, module) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = adminSetTableModule(state, table.id, module);
+      saveDemoState();
+      return result;
+    }
+    return rpc('admin_set_table_module', { p_table_id: table.id, p_module: module });
+  },
+  async recordPoint(table, side) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = recordPoint(state, table.id, side);
+      saveDemoState();
+      return result;
+    }
+    return rpc('record_point', { p_table_id: table.id, p_side: side });
+  },
+  async undoPoint(table, side) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = undoPoint(state, table.id, side);
+      saveDemoState();
+      return result;
+    }
+    return rpc('undo_point', { p_table_id: table.id, p_side: side });
+  },
   async addToQueue(table, playerId) {
     requireSupabaseLogin();
     if (!supabaseConfigured) {
@@ -411,7 +443,10 @@ function tableCard(table, { control = false } = {}) {
           <div class="sets">${table.rightSets}</div>
         </section>
       </div>
-      <div class="table-message">${escapeHtml(table.lastMessage || '')}<br><small>${formatLabel(table)}</small></div>
+      <div class="table-message">${escapeHtml(table.lastMessage || '')}<br>
+        <small>${table.module === 'competicao' ? 'Módulo competição' : 'Jogos nas mesas'} · ${formatLabel(table)}</small>
+        ${table.module === 'competicao' ? `<br><strong>Pontos do set: ${table.leftPoints || 0} a ${table.rightPoints || 0}</strong>${(table.setScores || []).length ? `<br><small>Sets: ${table.setScores.map((set) => `${set.left}×${set.right}`).join(' · ')}</small>` : ''}` : ''}
+      </div>
       <div class="queue-box">
         <h3>Fila (${table.queue.length})</h3>
         ${queueHtml(table)}
@@ -422,6 +457,19 @@ function tableCard(table, { control = false } = {}) {
             ${table.status === 'jogando' ? 'Partida em andamento' : 'Confirmar entrada e iniciar'}
           </button>
         </div>
+        ${table.module === 'competicao' ? `
+        <div class="set-buttons">
+          <button class="set-button left" data-action="record-point" data-table="${table.id}" data-side="left" ${table.status === 'jogando' ? '' : 'disabled'}>
+            <small>Ponto para</small><strong>${escapeHtml(left)}</strong><span>${table.leftPoints || 0}</span>
+          </button>
+          <button class="set-button right" data-action="record-point" data-table="${table.id}" data-side="right" ${table.status === 'jogando' ? '' : 'disabled'}>
+            <small>Ponto para</small><strong>${escapeHtml(right)}</strong><span>${table.rightPoints || 0}</span>
+          </button>
+        </div>
+        <div class="actions" style="margin-top:.6rem">
+          <button class="btn ghost" data-action="undo-point" data-table="${table.id}" data-side="left">Desfazer ponto ${escapeHtml(left)}</button>
+          <button class="btn ghost" data-action="undo-point" data-table="${table.id}" data-side="right">Desfazer ponto ${escapeHtml(right)}</button>
+        </div>` : `
         <div class="set-buttons">
           <button class="set-button left" data-action="record" data-table="${table.id}" data-side="left" ${table.status === 'jogando' ? '' : 'disabled'}>
             <small>Venceu o set</small><strong>${escapeHtml(left)}</strong><span>${table.leftSets}</span>
@@ -429,7 +477,7 @@ function tableCard(table, { control = false } = {}) {
           <button class="set-button right" data-action="record" data-table="${table.id}" data-side="right" ${table.status === 'jogando' ? '' : 'disabled'}>
             <small>Venceu o set</small><strong>${escapeHtml(right)}</strong><span>${table.rightSets}</span>
           </button>
-        </div>` : ''}
+        </div>`}` : ''}
     </article>`;
 }
 
@@ -601,7 +649,10 @@ function renderOwnMatch(player) {
       <h2>${escapeHtml(playerName(opponentId))}</h2>
       <p style="font-size:2.2rem;font-weight:800;margin:.2rem 0">${mySets} × ${opponentSets}</p>
       <p class="muted">Sets: você × adversário</p>
-      ${confirmOwnWin
+      ${table.module === 'competicao'
+        ? `<p style="font-size:1.6rem;font-weight:800">Pontos do set: ${table.leftPlayerId === player.id ? (table.leftPoints || 0) : (table.rightPoints || 0)} × ${table.leftPlayerId === player.id ? (table.rightPoints || 0) : (table.leftPoints || 0)}</p>
+           <p class="muted">Módulo competição: o árbitro marca os pontos um a um.</p>`
+        : confirmOwnWin
         ? `<p class="notice">Confirmar que você venceu este set?</p>
            <button class="btn orange" data-action="own-win-confirm">Sim, venci este set</button>
            <button class="btn ghost" data-action="own-win-cancel">Cancelar</button>`
@@ -742,6 +793,19 @@ function manualTableAdmin(table) {
       </div>
       <p class="muted">Atual: <strong>${escapeHtml(leftName)}</strong> × <strong>${escapeHtml(rightName)}</strong> — sets ${table.leftSets} a ${table.rightSets} · ${formatLabel(table)}</p>
       <div class="form-grid">
+        <strong>Módulo desta mesa</strong>
+        <p class="muted">Jogos nas mesas: rodízio normal, clique por set. Competição: árbitro marca ponto a ponto e os pontos de cada set ficam registrados para o campeonato.</p>
+        <div class="actions">
+          <label>Módulo
+            <select id="module-${table.number}">
+              <option value="normal" ${table.module !== 'competicao' ? 'selected' : ''}>Jogos nas mesas (normal)</option>
+              <option value="competicao" ${table.module === 'competicao' ? 'selected' : ''}>Competição (pontos por set)</option>
+            </select>
+          </label>
+          <button class="btn secondary" data-action="admin-module" data-table="${table.id}">Salvar módulo</button>
+        </div>
+      </div>
+      <div class="form-grid">
         <strong>Regra de sets desta mesa</strong>
         <p class="muted">Cada mesa pode ter uma regra diferente. Melhor de 3: ganha quem fizer 2 sets primeiro. Melhor de 5: quem fizer 3. Melhor de 7: quem fizer 4. Melhor de 9: quem fizer 5.</p>
         <div class="actions">
@@ -798,10 +862,53 @@ function manualTableAdmin(table) {
     </article>`;
 }
 
+function dashboardHtml(history) {
+  const stats = computeStats(history, state.players, dashboardFilter);
+  const filterButton = (value, label) => `<button class="btn ${dashboardFilter === value ? 'orange' : 'ghost'}" data-action="dashboard-filter" data-filter="${value}">${label}</button>`;
+  return `
+    <section class="panel" style="margin-bottom:1rem">
+      <h2>Dashboard de confrontos</h2>
+      <p class="muted">Vitórias, derrotas, sets vencidos e pontos feitos nos sets de competição. Base para o futuro modo campeonato: grupos, classificação e mata-mata vão buscar estas informações.</p>
+      <div class="actions" style="margin-bottom:.8rem">
+        ${filterButton('todos', 'Todos')}
+        ${filterButton('normal', 'Jogos nas mesas')}
+        ${filterButton('competicao', 'Competição')}
+      </div>
+      <div class="stat-cards">
+        <article><strong>${stats.totalMatches}</strong><span>partidas registradas</span></article>
+        <article><strong>${stats.ranking.length}</strong><span>atletas com jogos</span></article>
+        <article><strong>${stats.pairs.length}</strong><span>confrontos diferentes</span></article>
+      </div>
+      ${stats.ranking.length ? `
+      <div class="table-scroll"><table class="stats-table">
+        <thead><tr><th>Atleta</th><th>Jogos</th><th>Vitórias</th><th>Derrotas</th><th>Sets vencidos</th><th>Sets perdidos</th><th>Pontos feitos</th><th>Pontos sofridos</th></tr></thead>
+        <tbody>${stats.ranking.map((row) => `<tr>
+          <td><strong>${escapeHtml(row.name)}</strong></td><td>${row.matches}</td>
+          <td>${row.wins}</td><td>${row.losses}</td>
+          <td>${row.setsWon}</td><td>${row.setsLost}</td>
+          <td>${row.pointsWon}</td><td>${row.pointsLost}</td></tr>`).join('')}
+        </tbody>
+      </table></div>` : '<p class="empty">Nenhuma partida encerrada neste filtro ainda.</p>'}
+      ${stats.pairs.length ? `
+      <h3>Confrontos diretos</h3>
+      <ul class="history">${stats.pairs.slice(0, 20).map((pair) => `
+        <li><strong>${escapeHtml(playerName(pair.aId))}</strong> × <strong>${escapeHtml(playerName(pair.bId))}</strong> —
+        ${pair.matches} jogo(s) · vitórias ${pair.aWins} a ${pair.bWins} · sets ${pair.aSets} a ${pair.bSets}</li>`).join('')}
+      </ul>` : ''}
+      ${stats.items.length ? `
+      <h3>Últimos confrontos</h3>
+      <ul class="history">${stats.items.slice(0, 15).map((item) => `
+        <li><strong>Mesa ${item.tableNumber}</strong> (${item.module === 'competicao' ? 'competição' : 'jogos nas mesas'}):
+        ${escapeHtml(playerName(item.winnerId))} venceu ${escapeHtml(playerName(item.loserId))} por ${escapeHtml(item.score)} sets${(item.setScores || []).length ? ` — pontos dos sets: ${item.setScores.map((set) => `${set.left}×${set.right}`).join(', ')}` : ''}</li>`).join('')}
+      </ul>` : ''}
+    </section>`;
+}
+
 function renderAdmin() {
   const history = state.history || [];
   app.innerHTML = `
     ${hero('Administração simples', 'Clube e configurações', 'Escolha os atletas de cada mesa, defina quem ganhou e quem perdeu, cadastre jogadores e ajuste as regras.')}
+    ${dashboardHtml(history)}
     <section class="panel" style="margin-bottom:1rem">
       <h2>Montar mesas e definir resultado</h2>
       <p class="muted">O administrador pode escolher os nomes, colocar os atletas nas mesas e encerrar a partida definindo o vencedor. O outro atleta é registrado como perdedor.</p>
@@ -1032,6 +1139,16 @@ document.addEventListener('click', async (event) => {
     await runAction(() => service.addToQueue(table, playerId));
   } else if (action === 'admin-remove-queue') {
     await runAction(() => service.removeFromQueue(button.dataset.player));
+  } else if (action === 'dashboard-filter') {
+    dashboardFilter = button.dataset.filter;
+    render();
+  } else if (action === 'admin-module') {
+    const module = document.querySelector(`#module-${table.number}`)?.value || 'normal';
+    await runAction(() => service.setTableModule(table, module));
+  } else if (action === 'record-point') {
+    await runAction(() => service.recordPoint(table, button.dataset.side));
+  } else if (action === 'undo-point') {
+    await runAction(() => service.undoPoint(table, button.dataset.side));
   } else if (action === 'admin-sets-to-win') {
     const setsToWin = Number(document.querySelector(`#sets-to-win-${table.number}`)?.value);
     if (!Number.isInteger(setsToWin) || setsToWin < 1 || setsToWin > 7) {
