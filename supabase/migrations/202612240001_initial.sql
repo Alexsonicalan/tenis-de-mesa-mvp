@@ -2,7 +2,7 @@
 -- Execute esta migração antes de supabase/seed.sql.
 -- Nenhum segredo deve ser colocado neste arquivo.
 
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists public.clubs (
   id uuid primary key default gen_random_uuid(),
@@ -269,7 +269,7 @@ as $$
   select d.player_id
     from public.player_devices d
     join public.players p on p.id = d.player_id
-   where d.token_hash = encode(digest(coalesce(p_token,''), 'sha256'), 'hex')
+   where d.token_hash = encode(extensions.digest(coalesce(p_token,''), 'sha256'), 'hex')
      and d.revoked_at is null
      and p.active;
 $$;
@@ -370,13 +370,13 @@ begin
     join public.clubs c on c.id = p.club_id
    where c.slug = p_club_slug and p.id = p_player_id and p.active;
   if not found then raise exception 'Jogador não encontrado.'; end if;
-  if crypt(p_pin, v_player.pin_hash) <> v_player.pin_hash then
+  if extensions.crypt(p_pin, v_player.pin_hash) <> v_player.pin_hash then
     raise exception 'Código pessoal incorreto.';
   end if;
 
-  v_token := encode(gen_random_bytes(32), 'hex');
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
   insert into public.player_devices(player_id, token_hash)
-  values (v_player.id, encode(digest(v_token, 'sha256'), 'hex'));
+  values (v_player.id, encode(extensions.digest(v_token, 'sha256'), 'hex'));
 
   return jsonb_build_object(
     'token', v_token,
@@ -497,7 +497,7 @@ begin
   end if;
 
   update public.player_devices set last_seen_at = now()
-   where token_hash = encode(digest(p_token, 'sha256'), 'hex');
+   where token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex');
   return jsonb_build_object('ok', true, 'message', v_message);
 end;
 $$;
@@ -818,7 +818,7 @@ begin
   if p_pin !~ '^[0-9]{4}$' then raise exception 'O código pessoal deve ter 4 números.'; end if;
 
   insert into public.players(club_id, name, pin_hash)
-  values (v_club.id, trim(regexp_replace(p_name, '\s+', ' ', 'g')), crypt(p_pin, gen_salt('bf')))
+  values (v_club.id, trim(regexp_replace(p_name, '\s+', ' ', 'g')), extensions.crypt(p_pin, extensions.gen_salt('bf')))
   returning * into v_player;
   return jsonb_build_object('ok', true, 'message', v_player.name || ' cadastrado.',
     'player', jsonb_build_object('id', v_player.id, 'name', v_player.name));
