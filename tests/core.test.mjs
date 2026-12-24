@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import {
   activeLocation,
+  adminAddToQueue,
   adminAssignPlayers,
   adminDefineWinner,
+  adminRemoveFromQueue,
   createInitialState,
   DEMO_PLAYERS,
   identifyPlayer,
@@ -131,6 +133,21 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(table.rightPlayerId, 'p04');
   assert.equal(table.leftPlayerId, null);
   assert.equal(activeLocation(state, 'p03'), null);
+}
+
+// Administrador coloca outras pessoas na fila e pode retirá-las.
+{
+  const state = createInitialState();
+  adminAssignPlayers(state, 1, 'p01', 'p02');
+  adminAddToQueue(state, 1, 'p03');
+  adminAddToQueue(state, 1, 'p04');
+  assert.deepEqual(tableByNumber(state, 1).queue, ['p03', 'p04']);
+  adminAddToQueue(state, 2, 'p03'); // transfere sem duplicar
+  assert.deepEqual(tableByNumber(state, 1).queue, ['p04']);
+  assert.equal(activeLocation(state, 'p03').tableNumber, 2);
+  adminRemoveFromQueue(state, 'p04');
+  assert.deepEqual(tableByNumber(state, 1).queue, []);
+  assert.equal(activeLocation(state, 'p04'), null);
 }
 
 console.log('Todos os testes da lógica principal passaram.');
