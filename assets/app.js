@@ -1,6 +1,8 @@
 import {
   activeLocation,
   addPlayer,
+  adminAssignPlayers,
+  adminDefineWinner,
   createInitialState,
   identifyPlayer,
   joinQueue,
@@ -11,6 +13,7 @@ import {
   resetDemo,
   resetTable,
   startMatch,
+  syncDemoPlayers,
   tableById,
   tableByNumber,
   undoLast,
@@ -72,7 +75,7 @@ function statusLabel(status) {
 function loadDemoState() {
   try {
     const saved = JSON.parse(localStorage.getItem(DEMO_STATE_KEY));
-    if (saved?.version === 1 && Array.isArray(saved.tables)) return saved;
+    if (saved?.version === 1 && Array.isArray(saved.tables)) return syncDemoPlayers(saved);
   } catch { /* usa estado inicial */ }
   return createInitialState();
 }
@@ -233,6 +236,32 @@ const service = {
       return result;
     }
     return rpc('admin_reset_table', { p_table_id: table.id });
+  },
+  async assignPlayers(table, leftPlayerId, rightPlayerId) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = adminAssignPlayers(state, table.id, leftPlayerId, rightPlayerId);
+      saveDemoState();
+      return result;
+    }
+    return rpc('admin_assign_players', {
+      p_table_id: table.id,
+      p_left_player_id: leftPlayerId,
+      p_right_player_id: rightPlayerId,
+    });
+  },
+  async defineWinner(table, winnerSide, loserSets) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = adminDefineWinner(state, table.id, winnerSide, loserSets);
+      saveDemoState();
+      return result;
+    }
+    return rpc('admin_define_winner', {
+      p_table_id: table.id,
+      p_winner_side: winnerSide,
+      p_loser_sets: Number(loserSets),
+    });
   },
 };
 
@@ -414,10 +443,58 @@ function queueUrl(table) {
   return `${location.origin}${location.pathname}#/fila?mesa=${table.number}`;
 }
 
+function playerOptions(selectedId = '') {
+  return `<option value="">Selecione o atleta…</option>${state.players
+    .filter((player) => player.active !== false)
+    .map((player) => `<option value="${player.id}" ${String(player.id) === String(selectedId) ? 'selected' : ''}>${escapeHtml(player.name)}</option>`)
+    .join('')}`;
+}
+
+function manualTableAdmin(table) {
+  const leftName = playerName(table.leftPlayerId);
+  const rightName = playerName(table.rightPlayerId);
+  const hasPlayers = Boolean(table.leftPlayerId && table.rightPlayerId);
+  return `
+    <article class="panel form-grid">
+      <div class="table-head">
+        <h3>${escapeHtml(table.name)}</h3>
+        <span class="status ${escapeHtml(table.status)}">${statusLabel(table.status)}</span>
+      </div>
+      <p class="muted">Atual: <strong>${escapeHtml(leftName)}</strong> × <strong>${escapeHtml(rightName)}</strong> — sets ${table.leftSets} a ${table.rightSets}</p>
+      <label>Atleta da esquerda
+        <select id="manual-left-${table.number}">${playerOptions(table.leftPlayerId)}</select>
+      </label>
+      <label>Atleta da direita
+        <select id="manual-right-${table.number}">${playerOptions(table.rightPlayerId)}</select>
+      </label>
+      <button class="btn orange" data-action="admin-assign" data-table="${table.id}">Colocar atletas na mesa</button>
+      <label>Placar ao definir o vencedor
+        <select id="manual-score-${table.number}">
+          <option value="0">2 a 0</option>
+          <option value="1">2 a 1</option>
+        </select>
+      </label>
+      <div class="actions">
+        <button class="btn" data-action="admin-winner" data-table="${table.id}" data-side="left" ${hasPlayers ? '' : 'disabled'}>
+          ${escapeHtml(leftName)} ganhou
+        </button>
+        <button class="btn" data-action="admin-winner" data-table="${table.id}" data-side="right" ${hasPlayers ? '' : 'disabled'}>
+          ${escapeHtml(rightName)} ganhou
+        </button>
+      </div>
+      <p class="muted">Quem não for escolhido como vencedor será registrado como perdedor e sairá conforme a regra do rodízio.</p>
+    </article>`;
+}
+
 function renderAdmin() {
   const history = state.history || [];
   app.innerHTML = `
-    ${hero('Administração simples', 'Clube e configurações', 'Cadastre jogadores, ajuste a regra do 1 a 1, imprima os QR Codes e reinicie mesas quando necessário.')}
+    ${hero('Administração simples', 'Clube e configurações', 'Escolha os atletas de cada mesa, defina quem ganhou e quem perdeu, cadastre jogadores e ajuste as regras.')}
+    <section class="panel" style="margin-bottom:1rem">
+      <h2>Montar mesas e definir resultado</h2>
+      <p class="muted">O administrador pode escolher os nomes, colocar os atletas nas mesas e encerrar a partida definindo o vencedor. O outro atleta é registrado como perdedor.</p>
+      <div class="tables-grid">${state.tables.map(manualTableAdmin).join('')}</div>
+    </section>
     <section class="two-columns">
       <div class="form-grid">
         <div class="panel form-grid">
@@ -585,6 +662,17 @@ document.addEventListener('click', async (event) => {
     await runAction(() => service.record(table, button.dataset.side));
   } else if (action === 'undo') {
     await runAction(() => service.undo());
+  } else if (action === 'admin-assign') {
+    const leftPlayerId = document.querySelector(`#manual-left-${table.number}`)?.value;
+    const rightPlayerId = document.querySelector(`#manual-right-${table.number}`)?.value;
+    await runAction(() => service.assignPlayers(table, leftPlayerId, rightPlayerId));
+  } else if (action === 'admin-winner') {
+    const loserSets = document.querySelector(`#manual-score-${table.number}`)?.value || '0';
+    const winnerName = playerName(button.dataset.side === 'left' ? table.leftPlayerId : table.rightPlayerId);
+    const loserName = playerName(button.dataset.side === 'left' ? table.rightPlayerId : table.leftPlayerId);
+    if (confirm(`Confirmar: ${winnerName} ganhou de ${loserName} por 2 a ${loserSets}?`)) {
+      await runAction(() => service.defineWinner(table, button.dataset.side, loserSets));
+    }
   } else if (action === 'reset-table') {
     if (confirm(`Reiniciar ${table.name} e liberar jogadores/fila?`)) {
       await runAction(() => service.resetTable(table));
