@@ -9,10 +9,12 @@ import {
   adminSetTableModule,
   computeStats,
   championshipStandings,
+  clearChampionshipGames,
   createChampionship,
   generateChampionship,
   recordChampionshipBracketResult,
   recordChampionshipGroupResult,
+  restartChampionship,
   createInitialState,
   decideContinueQueue,
   declinePendingDecision,
@@ -45,6 +47,7 @@ let state = null;
 let dashboardFilter = 'todos';
 let championshipPreview = null;
 let selectedChampionshipId = null;
+let pendingDanger = null;
 let supabase = null;
 let supabaseSession = null;
 let selectedQueueTable = null;
@@ -371,6 +374,19 @@ const service = {
     return rpc('admin_save_championship', {
       p_club_slug: config.clubSlug || 'demo',
       p_championship: championship,
+    });
+  },
+  async deleteChampionship(championship) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      state.championships = (state.championships || [])
+        .filter((item) => item.id !== championship.id);
+      saveDemoState();
+      return { ok: true, message: 'Campeonato excluído.' };
+    }
+    return rpc('admin_delete_championship', {
+      p_club_slug: config.clubSlug || 'demo',
+      p_championship_id: championship.id,
     });
   },
   async setTableModule(table, module) {
@@ -956,6 +972,22 @@ function savedChampionshipsHtml() {
     <div class="actions">${championships.map((item) => `
       <button class="btn ${item.id === selected.id ? 'orange' : 'ghost'}" data-action="championship-select" data-id="${item.id}">${escapeHtml(item.name)}</button>`).join('')}
     </div>
+    <div class="actions" style="margin:.6rem 0">
+      <button class="btn ghost" data-action="championship-danger" data-danger="clear">Limpar jogos</button>
+      <button class="btn ghost" data-action="championship-danger" data-danger="restart">Reiniciar campeonato</button>
+      <button class="btn ghost" data-action="championship-danger" data-danger="delete" style="color:#ffb3ba;border-color:#ffb3ba">Excluir campeonato</button>
+    </div>
+    ${pendingDanger && pendingDanger.id === selected.id ? `
+    <div class="notice" style="border-color:#ffb020">
+      <p><strong>${pendingDanger.step === 1 ? 'Tem certeza?' : 'Confirme de novo para ter certeza:'}</strong>
+      ${pendingDanger.action === 'delete' ? `Excluir o campeonato “${escapeHtml(selected.name)}” para sempre, com todos os jogos e resultados.`
+        : pendingDanger.action === 'clear' ? `Limpar todos os jogos e resultados de “${escapeHtml(selected.name)}”, mantendo grupos, chave e atletas.`
+        : `Reiniciar “${escapeHtml(selected.name)}” do zero, com os mesmos atletas e formato, apagando os resultados.`}</p>
+      <div class="actions">
+        <button class="btn orange" data-action="championship-danger-confirm">${pendingDanger.step === 1 ? 'Sim, tenho certeza' : 'Confirmar definitivamente'}</button>
+        <button class="btn ghost" data-action="championship-danger-cancel">Cancelar</button>
+      </div>
+    </div>` : ''}
     <p class="notice">${escapeHtml(selected.name)} — ${selected.plan.athleteCount} atletas · melhor de ${selected.setsToWin * 2 - 1} sets · ${selected.status === 'encerrado' ? `campeão: ${escapeHtml(selected.championName || '')}` : selected.status === 'eliminatoria' ? 'fase eliminatória' : 'fase de grupos'}</p>
     ${standings.map((item) => `
       <h4>Classificação — ${escapeHtml(item.group)}</h4>
@@ -1312,6 +1344,34 @@ document.addEventListener('click', async (event) => {
     }
     selectedChampionshipId = championship.id;
     await runAction(() => service.saveChampionship(championship));
+  } else if (action === 'championship-danger') {
+    const championships = state.championships || [];
+    const championship = championships.find((item) => item.id === selectedChampionshipId) || championships[0];
+    pendingDanger = { action: button.dataset.danger, id: championship.id, step: 1 };
+    render();
+  } else if (action === 'championship-danger-cancel') {
+    pendingDanger = null;
+    render();
+  } else if (action === 'championship-danger-confirm') {
+    if (pendingDanger.step === 1) {
+      pendingDanger = { ...pendingDanger, step: 2 };
+      render();
+    } else {
+      const championships = state.championships || [];
+      const original = championships.find((item) => item.id === pendingDanger.id);
+      const dangerAction = pendingDanger.action;
+      pendingDanger = null;
+      if (dangerAction === 'delete') {
+        selectedChampionshipId = null;
+        await runAction(() => service.deleteChampionship(original));
+      } else {
+        const championship = dangerAction === 'clear'
+          ? clearChampionshipGames(structuredClone(original))
+          : restartChampionship(structuredClone(original));
+        selectedChampionshipId = championship.id;
+        await runAction(() => service.saveChampionship(championship));
+      }
+    }
   } else if (action === 'dashboard-filter') {
     dashboardFilter = button.dataset.filter;
     render();
