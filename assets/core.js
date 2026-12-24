@@ -1197,3 +1197,57 @@ export function recordChampionshipBracketResult(championship, roundIndex, matchN
   propagateWinner(championship, roundIndex, match);
   return championship;
 }
+
+// Limpar jogos: apaga resultados, mantém grupos/chave e atletas.
+export function clearChampionshipGames(championship) {
+  for (const match of championship.groupMatches) {
+    match.winnerId = null;
+    match.leftSets = null;
+    match.rightSets = null;
+    match.setScores = [];
+  }
+  if (championship.bracket) {
+    const slots = [];
+    // Reconstrói a chave do zero a partir dos slots iniciais conhecidos.
+    for (const match of championship.bracket.rounds[0].matches) {
+      slots.push(match.left, match.right);
+    }
+    const ordered = bracketSeedOrder(championship.bracket.size);
+    const initial = [];
+    slots.forEach((slot, index) => {
+      const groupSlot = /^(\d+)º (?:do )?(Grupo .+?)(?: — .+)?$/.exec(slot.label || '');
+      initial[ordered[index] - 1] = groupSlot
+        ? { label: `${groupSlot[1]}º do ${groupSlot[2]}` }
+        : slot;
+    });
+    championship.bracket = buildBracket(initial.filter(Boolean));
+  }
+  championship.championId = null;
+  championship.championName = null;
+  championship.status = championship.bracket
+    ? (championship.plan.format === 'eliminatoria' ? 'eliminatoria' : 'grupos')
+    : 'grupo-unico';
+  advanceBracketByes(championship);
+  return championship;
+}
+
+// Reiniciar: gera o campeonato de novo com os mesmos atletas e formato.
+export function restartChampionship(championship) {
+  const players = championship.groups.length
+    ? [
+      ...championship.bracket?.rounds[0].matches.flatMap((match) => [match.left, match.right])
+        .filter((slot) => /^Cabeça \d+/.test(slot.label || ''))
+        .map((slot) => ({ id: slot.playerId, name: slot.label.replace(/^Cabeça \d+ — /, '') })),
+      ...championship.groups.flatMap((group) => group.players)
+        .sort((a, b) => a.seed - b.seed)
+        .map((player) => ({ id: player.id, name: player.name })),
+    ]
+    : championship.bracket.rounds[0].matches.flatMap((match) => [match.left, match.right])
+      .filter((slot) => slot.playerId)
+      .map((slot) => ({ id: slot.playerId, name: slot.label.replace(/^\d+º /, '') }));
+  return createChampionship(players, {
+    name: championship.name,
+    setsToWin: championship.setsToWin,
+    id: championship.id,
+  });
+}
