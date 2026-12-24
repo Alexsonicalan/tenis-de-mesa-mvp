@@ -6,6 +6,9 @@ export const DEMO_PLAYERS = [
   ['p04', 'Diego', '4444'], ['p05', 'Eduarda', '5555'], ['p06', 'Felipe', '6666'],
   ['p07', 'Gabriela', '7777'], ['p08', 'Henrique', '8888'], ['p09', 'Isabela', '9999'],
   ['p10', 'João Pedro', '1010'], ['p11', 'Larissa', '1112'], ['p12', 'Miguel', '1212'],
+  ['p13', 'Natália', '1313'], ['p14', 'Otávio', '1414'], ['p15', 'Paula', '1515'],
+  ['p16', 'Rafael', '1616'], ['p17', 'Sofia', '1717'], ['p18', 'Thiago', '1818'],
+  ['p19', 'Valentina', '1919'], ['p20', 'William', '2020'],
 ];
 
 // Hash apenas para não guardar o PIN em texto puro na demonstração local.
