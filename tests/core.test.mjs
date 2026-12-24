@@ -35,6 +35,8 @@ import {
   restartChampionship,
   championshipSeedCount,
   orderPlayersForChampionship,
+  recordChampionshipPoint,
+  undoChampionshipPoint,
 } from '../assets/core.js';
 
 function setupMatch(queueIds = []) {
@@ -375,6 +377,23 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
     assert.equal(group.players[0].id, `a${index + 1}`);
   });
   assert.throws(() => orderPlayersForChampionship(players, ['a1', 'a1', 'a3', 'a4', 'a5']));
+}
+
+// Arbitragem ponto a ponto no campeonato.
+{
+  const players = Array.from({ length: 8 }, (_, i) => ({ id: `a${i + 1}`, name: `Atleta ${i + 1}` }));
+  const championship = createChampionship(players, { name: 'Teste', setsToWin: 2 });
+  const match = championship.groupMatches[0];
+  for (let i = 0; i < 9; i++) recordChampionshipPoint(championship, 'group', match.id, 0, 'right');
+  for (let i = 0; i < 11; i++) recordChampionshipPoint(championship, 'group', match.id, 0, 'left');
+  assert.equal(match.leftSets, 1);
+  assert.deepEqual(match.setScores, [{ left: 11, right: 9 }]);
+  recordChampionshipPoint(championship, 'group', match.id, 0, 'left');
+  undoChampionshipPoint(championship, 'group', match.id, 0, 'left');
+  assert.equal(match.currentLeftPoints, 0);
+  for (let i = 0; i < 11; i++) recordChampionshipPoint(championship, 'group', match.id, 0, 'left');
+  assert.equal(match.winnerId, match.leftId);
+  assert.equal(match.setScores.length, 2);
 }
 
 console.log('Todos os testes da lógica principal passaram.');
