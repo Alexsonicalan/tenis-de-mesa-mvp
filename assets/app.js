@@ -8,10 +8,12 @@ import {
   adminSetSetsToWin,
   adminSetTableModule,
   computeStats,
+  championshipSeedCount,
   championshipStandings,
   clearChampionshipGames,
   createChampionship,
   generateChampionship,
+  orderPlayersForChampionship,
   recordChampionshipBracketResult,
   recordChampionshipGroupResult,
   restartChampionship,
@@ -48,6 +50,8 @@ let dashboardFilter = 'todos';
 let championshipPreview = null;
 let selectedChampionshipId = null;
 let pendingDanger = null;
+let championshipPlayers = null;
+let seedPicker = null;
 let supabase = null;
 let supabaseSession = null;
 let selectedQueueTable = null;
@@ -1009,6 +1013,14 @@ function savedChampionshipsHtml() {
   `;
 }
 
+function championshipPlayerList(count) {
+  const players = state.players.slice(0, count);
+  while (players.length < count) {
+    players.push({ id: `atleta-${players.length + 1}`, name: `Atleta ${players.length + 1}` });
+  }
+  return players;
+}
+
 function championshipHtml() {
   const preview = championshipPreview;
   return `
@@ -1021,6 +1033,25 @@ function championshipHtml() {
         </label>
         <button class="btn orange" data-action="championship-generate">Gerar grupos e chaves</button>
       </div>
+      <div class="actions" style="margin-top:.6rem">
+        <strong>Cabeças de chave:</strong>
+        <label><input type="radio" name="seed-mode" value="aleatorio" ${seedPicker?.mode !== 'escolher' ? 'checked' : ''}> Aleatório (sorteio)</label>
+        <label><input type="radio" name="seed-mode" value="escolher" ${seedPicker?.mode === 'escolher' ? 'checked' : ''}> Quero escolher os cabeças de chave</label>
+      </div>
+      ${seedPicker?.mode === 'escolher' ? `
+      <div class="notice" style="margin-top:.6rem">
+        <p>Com <strong>${seedPicker.count} atletas</strong> serão <strong>${seedPicker.seedCount} grupo(s)</strong> — você pode escolher <strong>${seedPicker.seedCount} cabeça(s) de chave</strong>, um para cada grupo, para equilibrar os jogos. Os demais atletas serão sorteados nos grupos.</p>
+        <div class="form-grid">
+          ${Array.from({ length: seedPicker.seedCount }, (_, index) => `
+          <label>Cabeça de chave do Grupo ${String.fromCharCode(65 + index)}
+            <select id="seed-${index}">
+              <option value="">Escolha o atleta</option>
+              ${seedPicker.players.map((player) => `<option value="${player.id}" ${seedPicker.selected[index] === player.id ? 'selected' : ''}>${escapeHtml(player.name)}</option>`).join('')}
+            </select>
+          </label>`).join('')}
+        </div>
+        <p class="muted">Depois de escolher todos, clique em <strong>Gerar grupos e chaves</strong> de novo.</p>
+      </div>` : ''}
       <div class="actions" style="margin-top:.6rem">
         <label>Nome do campeonato
           <input id="championship-name" type="text" placeholder="Ex.: Campeonato interno Sub-13" style="min-width:16rem">
@@ -1035,7 +1066,7 @@ function championshipHtml() {
         <button class="btn orange" data-action="championship-save">Salvar campeonato</button>
       </div>
       ${savedChampionshipsHtml()}
-      <p class="muted">Os atletas cadastrados entram na ordem da lista (1º = mais forte/cabeça de chave). Se o número for maior que os cadastrados, os lugares restantes aparecem como “Atleta N” para você completar depois.</p>
+      <p class="muted">Como ainda não temos ranking, você escolhe: sorteio aleatório ou indicar os cabeças de chave (um por grupo) para equilibrar. Se o número for maior que os cadastrados, os lugares restantes aparecem como “Atleta N”.</p>
       ${preview ? `
         <p class="notice">${escapeHtml(preview.plan.message)}</p>
         <div class="stat-cards">
@@ -1303,18 +1334,36 @@ document.addEventListener('click', async (event) => {
     await runAction(() => service.removeFromQueue(button.dataset.player));
   } else if (action === 'championship-generate') {
     const count = Number(document.querySelector('#championship-count')?.value || 0);
-    const players = state.players.slice(0, count);
-    while (players.length < count) {
-      players.push({ id: `atleta-${players.length + 1}`, name: `Atleta ${players.length + 1}` });
+    const players = championshipPlayerList(count);
+    const mode = document.querySelector('input[name="seed-mode"]:checked')?.value || 'aleatorio';
+    const seedCount = championshipSeedCount(count);
+    if (mode === 'escolher' && seedCount > 0) {
+      const selected = Array.from({ length: seedCount },
+        (_, index) => document.querySelector(`#seed-${index}`)?.value || '');
+      if (!seedPicker || seedPicker.count !== count || selected.some((id) => !id)) {
+        seedPicker = { mode, count, seedCount, players, selected };
+        championshipPreview = null;
+        render();
+        return;
+      }
+      try {
+        championshipPlayers = orderPlayersForChampionship(players, selected);
+      } catch (error) {
+        showToast(error.message, true);
+        return;
+      }
+      seedPicker = { mode, count, seedCount, players, selected };
+    } else {
+      seedPicker = { mode, count, seedCount, players, selected: [] };
+      championshipPlayers = orderPlayersForChampionship(players, []);
     }
-    championshipPreview = generateChampionship(players);
+    championshipPreview = generateChampionship(championshipPlayers);
     render();
   } else if (action === 'championship-save') {
     const count = Number(document.querySelector('#championship-count')?.value || 0);
-    const players = state.players.slice(0, count);
-    while (players.length < count) {
-      players.push({ id: `atleta-${players.length + 1}`, name: `Atleta ${players.length + 1}` });
-    }
+    const players = championshipPlayers?.length === count
+      ? championshipPlayers
+      : orderPlayersForChampionship(championshipPlayerList(count), []);
     const championship = createChampionship(players, {
       name: document.querySelector('#championship-name')?.value.trim() || 'Campeonato',
       setsToWin: Number(document.querySelector('#championship-sets')?.value || 3),
