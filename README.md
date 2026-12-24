@@ -18,6 +18,7 @@ Base local do sistema de mesas, filas por QR Code e rodízio de tênis de mesa.
 - Vitória por 2 a 0: vencedor permanece e perdedor sai.
 - Empate em 1 a 1 com fila igual ou maior que o limite configurável (padrão: 2): joga-se o terceiro set e os dois saem.
 - Retorno à mesma fila com vencedor antes do perdedor, atrás de quem já esperava.
+- Tela própria de login do administrador (`#/login`), com recuperação de senha e proteção das telas de Administração e Controle.
 - Administração simples: escolher atletas e colocá-los manualmente nas mesas, colocar outras pessoas nas filas e retirá-las, definir vencedor/perdedor por 2 a 0 ou 2 a 1, cadastrar jogadores, ajustar a regra do 1 a 1, QR Codes, reinício de mesa e histórico.
 - Modo demonstração completo no navegador quando o Supabase não está configurado.
 - Integração Supabase preparada por configuração pública, RPCs e Realtime.
