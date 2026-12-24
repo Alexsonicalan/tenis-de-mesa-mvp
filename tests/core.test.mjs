@@ -33,6 +33,8 @@ import {
   championshipStandings,
   clearChampionshipGames,
   restartChampionship,
+  championshipSeedCount,
+  orderPlayersForChampionship,
 } from '../assets/core.js';
 
 function setupMatch(queueIds = []) {
@@ -356,6 +358,23 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(restarted.name, 'Teste');
   assert.equal(restarted.groups.length, 2);
   assert.ok(restarted.groupMatches.every((match) => !match.winnerId));
+}
+
+// Cabeças de chave escolhidos pelo admin ou sorteio.
+{
+  assert.equal(championshipSeedCount(20), 5); // 5 grupos, 5 cabeças
+  assert.equal(championshipSeedCount(16), 4);
+  assert.equal(championshipSeedCount(60), 16);
+  assert.equal(championshipSeedCount(5), 0);
+  const players = Array.from({ length: 20 }, (_, i) => ({ id: `a${i + 1}`, name: `Atleta ${i + 1}` }));
+  const ordered = orderPlayersForChampionship(
+    players, ['a1', 'a2', 'a3', 'a4', 'a5'], () => 0.5);
+  const generated = generateChampionship(ordered);
+  assert.equal(generated.groups.length, 5);
+  generated.groups.forEach((group, index) => {
+    assert.equal(group.players[0].id, `a${index + 1}`);
+  });
+  assert.throws(() => orderPlayersForChampionship(players, ['a1', 'a1', 'a3', 'a4', 'a5']));
 }
 
 console.log('Todos os testes da lógica principal passaram.');
