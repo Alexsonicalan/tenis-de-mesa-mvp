@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import {
+  activeLocation,
+  createInitialState,
+  identifyPlayer,
+  joinQueue,
+  leaveQueue,
+  playerFromToken,
+  recordSetWinner,
+  startMatch,
+  tableByNumber,
+  undoLast,
+} from '../assets/core.js';
+
+function setupMatch(queueIds = []) {
+  const state = createInitialState();
+  joinQueue(state, 'p01', 1);
+  joinQueue(state, 'p02', 1);
+  for (const id of queueIds) joinQueue(state, id, 1);
+  startMatch(state, 1);
+  return state;
+}
+
+// Identificação rápida e token do celular.
+{
+  const state = createInitialState();
+  assert.throws(() => identifyPlayer(state, 'p01', '0000'), /incorreto/);
+  const { token, player } = identifyPlayer(state, 'p01', '1111');
+  assert.equal(player.name, 'Ana Clara');
+  assert.equal(playerFromToken(state, token).id, 'p01');
+}
+
+// Trava de uma única fila e transferência.
+{
+  const state = createInitialState();
+  joinQueue(state, 'p01', 1);
+  joinQueue(state, 'p02', 1);
+  joinQueue(state, 'p03', 1);
+  assert.equal(activeLocation(state, 'p03').position, 1);
+  assert.throws(() => joinQueue(state, 'p03', 2), (error) => error.code === 'ACTIVE_ELSEWHERE');
+  joinQueue(state, 'p03', 2, { transfer: true });
+  assert.equal(tableByNumber(state, 1).queue.includes('p03'), false);
+  assert.equal(activeLocation(state, 'p03').tableNumber, 2);
+  leaveQueue(state, 'p03');
+  assert.equal(activeLocation(state, 'p03'), null);
+}
+
+// 2 a 0: vencedor fica, perdedor sai e próximo entra.
+{
+  const state = setupMatch(['p03', 'p04']);
+  recordSetWinner(state, 1, 'left');
+  const result = recordSetWinner(state, 1, 'left');
+  const table = tableByNumber(state, 1);
+  assert.equal(result.finished, true);
+  assert.equal(result.bothLeave, false);
+  assert.equal(table.leftPlayerId, 'p01');
+  assert.equal(table.rightPlayerId, 'p03');
+  assert.deepEqual(table.queue, ['p04']);
+  assert.equal(activeLocation(state, 'p02'), null);
+  assert.equal(table.status, 'chamados');
+}
+
+// 1 a 1 com fila grande: terceiro set, ambos saem, próximos entram.
+{
+  const state = setupMatch(['p03', 'p04', 'p05', 'p06']);
+  recordSetWinner(state, 1, 'left');
+  const tie = recordSetWinner(state, 1, 'right');
+  assert.equal(tie.bothLeaveAfterDecider, true);
+  const result = recordSetWinner(state, 1, 'left'); // Ana vence Bruno por 2 a 1
+  const table = tableByNumber(state, 1);
+  assert.equal(result.bothLeave, true);
+  assert.equal(table.leftPlayerId, 'p03');
+  assert.equal(table.rightPlayerId, 'p04');
+  assert.deepEqual(table.queue, ['p05', 'p06']);
+
+  // Perdedor volta primeiro; vencedor volta depois, atrás de quem já esperava,
+  // mas imediatamente antes do perdedor.
+  joinQueue(state, 'p02', 1);
+  joinQueue(state, 'p01', 1);
+  assert.deepEqual(table.queue, ['p05', 'p06', 'p01', 'p02']);
+}
+
+// 1 a 1 com fila pequena: vencedor do terceiro permanece.
+{
+  const state = setupMatch(['p03']);
+  recordSetWinner(state, 1, 'left');
+  const tie = recordSetWinner(state, 1, 'right');
+  assert.equal(tie.bothLeaveAfterDecider, false);
+  const result = recordSetWinner(state, 1, 'right');
+  const table = tableByNumber(state, 1);
+  assert.equal(result.bothLeave, false);
+  assert.equal(table.rightPlayerId, 'p02');
+  assert.equal(table.leftPlayerId, 'p03');
+}
+
+// Desfazer restaura o placar.
+{
+  const state = setupMatch([]);
+  recordSetWinner(state, 1, 'left');
+  assert.equal(tableByNumber(state, 1).leftSets, 1);
+  undoLast(state);
+  assert.equal(tableByNumber(state, 1).leftSets, 0);
+  assert.equal(tableByNumber(state, 1).status, 'jogando');
+}
+
+console.log('Todos os testes da lógica principal passaram.');
