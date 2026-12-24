@@ -1140,13 +1140,36 @@ function renderTvChampionship() {
     return;
   }
   const standings = championshipStandings(selected);
-  const matchLine = (left, right, match) => `
-    <li><strong>${escapeHtml(left)}</strong> × <strong>${escapeHtml(right)}</strong>
-    ${match.winnerId
-      ? `— ${match.leftSets} × ${match.rightSets} sets${(match.setScores || []).length ? ` (${match.setScores.map((set) => `${set.left}×${set.right}`).join(', ')})` : ''}`
-      : (match.currentLeftPoints || match.currentRightPoints || match.leftSets || match.rightSets)
-        ? `— jogando: sets ${match.leftSets || 0} × ${match.rightSets || 0}, pontos ${match.currentLeftPoints || 0} × ${match.currentRightPoints || 0}`
-        : '— aguardando'}</li>`;
+  const matchCard = (left, right, match, tag = '') => {
+    const live = !match.winnerId && (match.currentLeftPoints || match.currentRightPoints
+      || match.leftSets || match.rightSets);
+    const leftWon = match.winnerId && (match.leftSets || 0) > (match.rightSets || 0);
+    const rightWon = match.winnerId && (match.rightSets || 0) > (match.leftSets || 0);
+    return `
+    <article class="score-card ${live ? 'live' : ''}">
+      <div class="score-head">
+        <span>${escapeHtml(tag)}</span>
+        ${live ? '<span class="live-badge">AO VIVO</span>'
+          : match.winnerId ? '<span class="done-badge">ENCERRADO</span>'
+          : '<span class="wait-badge">AGUARDANDO</span>'}
+      </div>
+      <div class="score-row ${leftWon ? 'winner' : ''}">
+        <strong class="score-name">${escapeHtml(left)}</strong>
+        <span class="score-sets" title="Sets vencidos">${match.leftSets || 0}</span>
+        <span class="score-points" title="Pontos do set atual">${live ? (match.currentLeftPoints || 0) : '–'}</span>
+      </div>
+      <div class="score-row ${rightWon ? 'winner' : ''}">
+        <strong class="score-name">${escapeHtml(right)}</strong>
+        <span class="score-sets" title="Sets vencidos">${match.rightSets || 0}</span>
+        <span class="score-points" title="Pontos do set atual">${live ? (match.currentRightPoints || 0) : '–'}</span>
+      </div>
+      <div class="score-legend"><span>Sets</span><span>Pontos</span></div>
+      ${(match.setScores || []).length ? `<div class="set-chips">${match.setScores.map((set, index) => `
+        <span class="set-chip"><small>Set ${index + 1}</small><strong>${set.left} × ${set.right}</strong></span>`).join('')}
+        ${live ? `<span class="set-chip current"><small>Set ${(match.setScores || []).length + 1}</small><strong>${match.currentLeftPoints || 0} × ${match.currentRightPoints || 0}</strong></span>` : ''}
+      </div>` : live ? `<div class="set-chips"><span class="set-chip current"><small>Set 1</small><strong>${match.currentLeftPoints || 0} × ${match.currentRightPoints || 0}</strong></span></div>` : ''}
+    </article>`;
+  };
   app.innerHTML = `
     ${hero('TV Campeonato', selected.name, selected.status === 'encerrado'
       ? `Campeão: ${selected.championName || ''}`
@@ -1163,10 +1186,10 @@ function renderTvChampionship() {
         </ol>
       </article>`).join('')}</section>` : ''}
     ${selected.groupMatches.length ? `<section class="panel" style="margin-top:1rem"><h2>Jogos dos grupos</h2>
-      <ul class="history">${selected.groupMatches.map((match) => matchLine(match.leftName, match.rightName, match)).join('')}</ul></section>` : ''}
+      <div class="score-grid">${selected.groupMatches.map((match) => matchCard(match.leftName, match.rightName, match, match.group)).join('')}</div></section>` : ''}
     ${selected.bracket ? selected.bracket.rounds.map((round) => `
       <section class="panel" style="margin-top:1rem"><h2>${escapeHtml(round.phase)}</h2>
-      <ul class="history">${round.matches.map((match) => matchLine(match.left.label, match.right.label, match)).join('')}</ul></section>`).join('') : ''}`;
+      <div class="score-grid">${round.matches.map((match) => matchCard(match.left.label, match.right.label, match, `Jogo ${match.match}`)).join('')}</div></section>`).join('') : ''}`;
 }
 
 function renderArbitration() {
