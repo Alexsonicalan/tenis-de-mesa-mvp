@@ -14,6 +14,7 @@ Base local do sistema de mesas, filas por QR Code e rodízio de tênis de mesa.
 - Celular lembrado por token.
 - Trava de um único estado ativo por aluno: aguardando, chamado ou jogando.
 - Transferência de mesa sem duplicação.
+- Tela exclusiva do atleta em partida, no celular vinculado ao nome dele, para ele mesmo marcar **“Venci este set”** (somente o próprio lado), com botão **“Desfazer clique sem querer”** disponível por 2 minutos.
 - Início automático da partida assim que os dois jogadores estão na mesa.
 - Rodízio melhor de 3 sets, registrando o vencedor de cada set.
 - Vitória por 2 a 0: vencedor permanece e perdedor sai.
@@ -98,7 +99,7 @@ Também é possível publicar pela branch, sem Actions, porque o site é estáti
 2. Abra o **SQL Editor**.
 3. Execute `supabase/migrations/202612240001_initial.sql`.
 4. Execute `supabase/seed.sql` (cria 4 mesas e 20 atletas de teste).
-5. Se o banco tiver sido criado antes do controle manual, execute também `supabase/migrations/202612240002_admin_manual.sql`, `supabase/migrations/202612240003_admin_queue.sql` e `supabase/migrations/202612240004_pending_decision.sql` e `supabase/migrations/202612240005_auto_start.sql` e `supabase/migrations/202612240006_hide_admin.sql`.
+5. Se o banco tiver sido criado antes do controle manual, execute também `supabase/migrations/202612240002_admin_manual.sql`, `supabase/migrations/202612240003_admin_queue.sql` e `supabase/migrations/202612240004_pending_decision.sql` e `supabase/migrations/202612240005_auto_start.sql` e `supabase/migrations/202612240006_hide_admin.sql` e `supabase/migrations/202612240007_own_win.sql`.
 6. Em **Project Settings → API**, copie:
    - Project URL;
    - chave pública `anon`/`publishable`.
