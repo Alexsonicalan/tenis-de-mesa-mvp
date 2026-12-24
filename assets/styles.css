@@ -184,3 +184,13 @@ footer { padding: 0 1rem 2rem; text-align: center; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+.stat-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin-bottom: 1rem; }
+.stat-cards article { padding: .9rem; border-radius: 16px; background: rgba(255,255,255,.08); text-align: center; }
+.stat-cards strong { display: block; font-size: 1.8rem; }
+.stat-cards span { color: var(--muted); font-size: .9rem; }
+.table-scroll { overflow-x: auto; }
+.stats-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+.stats-table th, .stats-table td { padding: .55rem .6rem; text-align: center; border-bottom: 1px solid var(--line); }
+.stats-table th:first-child, .stats-table td:first-child { text-align: left; }
+@media (max-width: 720px) { .stat-cards { grid-template-columns: 1fr; } }
