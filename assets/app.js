@@ -319,10 +319,10 @@ const service = {
       p_right_player_id: rightPlayerId,
     });
   },
-  async defineWinner(table, winnerSide, loserSets) {
+  async defineWinner(table, winnerSide, loserSets, winnerSets) {
     requireSupabaseLogin();
     if (!supabaseConfigured) {
-      const result = adminDefineWinner(state, table.id, winnerSide, loserSets);
+      const result = adminDefineWinner(state, table.id, winnerSide, loserSets, winnerSets);
       saveDemoState();
       return result;
     }
@@ -330,6 +330,7 @@ const service = {
       p_table_id: table.id,
       p_winner_side: winnerSide,
       p_loser_sets: Number(loserSets),
+      p_winner_sets: Number(winnerSets),
     });
   },
   async addToQueue(table, playerId) {
@@ -740,12 +741,18 @@ function manualTableAdmin(table) {
             <button class="btn ghost" data-action="admin-remove-queue" data-player="${id}">Retirar</button>
           </li>`).join('')}</ol>` : '<p class="empty">Ninguém aguardando.</p>'}
       </div>
-      <label>Placar ao definir o vencedor
-        <select id="manual-score-${table.number}">
-          <option value="0">2 a 0</option>
-          <option value="1">2 a 1</option>
-        </select>
-      </label>
+      <div class="form-grid">
+        <strong>Placar ao definir o vencedor</strong>
+        <p class="muted">Digite os sets de cada atleta. Serve para rodízio e partidas oficiais, inclusive melhor de 7 sets (4 a 0, 4 a 1, 4 a 2 ou 4 a 3).</p>
+        <div class="actions">
+          <label>${escapeHtml(leftName)} (esquerda)
+            <input id="manual-left-sets-${table.number}" type="number" min="0" max="7" step="1" value="${table.leftSets}">
+          </label>
+          <label>${escapeHtml(rightName)} (direita)
+            <input id="manual-right-sets-${table.number}" type="number" min="0" max="7" step="1" value="${table.rightSets}">
+          </label>
+        </div>
+      </div>
       <div class="actions">
         <button class="btn" data-action="admin-winner" data-table="${table.id}" data-side="left" ${hasPlayers ? '' : 'disabled'}>
           ${escapeHtml(leftName)} ganhou
@@ -993,11 +1000,19 @@ document.addEventListener('click', async (event) => {
   } else if (action === 'admin-remove-queue') {
     await runAction(() => service.removeFromQueue(button.dataset.player));
   } else if (action === 'admin-winner') {
-    const loserSets = document.querySelector(`#manual-score-${table.number}`)?.value || '0';
+    const leftSets = Number(document.querySelector(`#manual-left-sets-${table.number}`)?.value);
+    const rightSets = Number(document.querySelector(`#manual-right-sets-${table.number}`)?.value);
+    const winnerSets = button.dataset.side === 'left' ? leftSets : rightSets;
+    const loserSets = button.dataset.side === 'left' ? rightSets : leftSets;
     const winnerName = playerName(button.dataset.side === 'left' ? table.leftPlayerId : table.rightPlayerId);
     const loserName = playerName(button.dataset.side === 'left' ? table.rightPlayerId : table.leftPlayerId);
-    if (confirm(`Confirmar: ${winnerName} ganhou de ${loserName} por 2 a ${loserSets}?`)) {
-      await runAction(() => service.defineWinner(table, button.dataset.side, loserSets));
+    if (!Number.isInteger(winnerSets) || !Number.isInteger(loserSets)
+        || winnerSets < 1 || winnerSets > 7 || loserSets < 0 || loserSets >= winnerSets) {
+      toast('Placar inválido: o vencedor precisa ter mais sets que o perdedor, até 7.');
+      return;
+    }
+    if (confirm(`Confirmar: ${winnerName} ganhou de ${loserName} por ${winnerSets} a ${loserSets}?`)) {
+      await runAction(() => service.defineWinner(table, button.dataset.side, loserSets, winnerSets));
     }
   } else if (action === 'reset-table') {
     if (confirm(`Reiniciar ${table.name} e liberar jogadores/fila?`)) {
