@@ -50,12 +50,17 @@ export function createInitialState() {
     tables: [1, 2, 3, 4].map(makeTable),
     devices: {},
     returnGroups: [],
+    pendingDecisions: [],
     history: [],
     undoStack: [],
   };
 }
 
 export function syncDemoPlayers(state) {
+  state.returnGroups ||= [];
+  state.pendingDecisions ||= [];
+  state.history ||= [];
+  state.undoStack ||= [];
   const existing = new Set(state.players.map((player) => player.id));
   for (const [id, name, pin] of DEMO_PLAYERS) {
     if (!existing.has(id)) {
@@ -79,6 +84,16 @@ export function tableByNumber(state, number) {
 }
 
 export function activeLocation(state, playerId) {
+  const pending = (state.pendingDecisions || []).find((item) => item.playerId === playerId);
+  if (pending) {
+    const table = tableById(state, pending.tableId);
+    return {
+      type: 'decidindo',
+      tableId: pending.tableId,
+      tableNumber: table?.number,
+      pending,
+    };
+  }
   for (const table of state.tables) {
     if (table.leftPlayerId === playerId || table.rightPlayerId === playerId) {
       return {
@@ -163,18 +178,23 @@ export function joinQueue(state, playerId, tableId, { transfer = false } = {}) {
   if (!table) throw new Error('Mesa não encontrada.');
 
   const active = activeLocation(state, playerId);
-  if (active && String(active.tableId) === String(table.id)) {
+  if (active?.type === 'decidindo' && String(active.tableId) === String(table.id)) {
+    return decideContinueQueue(state, playerId);
+  }
+  if (active?.type === 'decidindo') {
+    state.pendingDecisions = state.pendingDecisions.filter((item) => item.playerId !== playerId);
+  } else if (active && String(active.tableId) === String(table.id)) {
     return { ok: true, alreadyActive: true, active, message: active.type === 'aguardando'
       ? `Você já está na fila da ${table.name}, posição ${active.position}.`
       : `Você já está na ${table.name}.` };
   }
-  if (active && !transfer) {
+  if (active && active.type !== 'decidindo' && !transfer) {
     const error = new Error(`Você já está ${active.type} na Mesa ${active.tableNumber}.`);
     error.code = 'ACTIVE_ELSEWHERE';
     error.active = active;
     throw error;
   }
-  if (active && transfer) {
+  if (active && active.type !== 'decidindo' && transfer) {
     if (active.type !== 'aguardando') throw new Error('Quem já foi chamado ou está jogando não pode transferir de mesa.');
     const oldTable = tableById(state, active.tableId);
     oldTable.queue = oldTable.queue.filter((id) => id !== playerId);
@@ -205,6 +225,7 @@ export function leaveQueue(state, playerId) {
   const active = activeLocation(state, playerId);
   if (!active) return { ok: true, message: 'Você não está em nenhuma fila.' };
   if (active.type === 'jogando') throw new Error('Quem está jogando não pode sair pela tela da fila.');
+  if (active.type === 'decidindo') return declinePendingDecision(state, playerId);
   const table = tableById(state, active.tableId);
   if (active.type === 'aguardando') {
     table.queue = table.queue.filter((id) => id !== playerId);
@@ -233,6 +254,7 @@ function snapshot(state) {
   return JSON.parse(JSON.stringify({
     tables: state.tables,
     returnGroups: state.returnGroups,
+    pendingDecisions: state.pendingDecisions || [],
     history: state.history,
   }));
 }
@@ -263,6 +285,24 @@ function finishMatch(state, table, winnerSide) {
   table.leftSets = 0;
   table.rightSets = 0;
   table.bothLeaveAfterDecider = false;
+
+  state.pendingDecisions ||= [];
+  state.pendingDecisions = state.pendingDecisions.filter(
+    (item) => ![winnerId, loserId].includes(item.playerId),
+  );
+  const decisionBase = {
+    tableId: table.id,
+    tableNumber: table.number,
+    winnerId,
+    loserId,
+    score,
+    bothLeave,
+    createdAt: new Date().toISOString(),
+  };
+  state.pendingDecisions.push({ ...decisionBase, playerId: loserId, role: 'perdedor' });
+  if (bothLeave) {
+    state.pendingDecisions.push({ ...decisionBase, playerId: winnerId, role: 'vencedor' });
+  }
 
   if (bothLeave) {
     table.leftPlayerId = null;
@@ -348,6 +388,9 @@ export function adminAssignPlayers(state, tableId, leftPlayerId, rightPlayerId) 
       fillTableFromQueue(item);
     }
   }
+  state.pendingDecisions = (state.pendingDecisions || []).filter(
+    (item) => ![left.id, right.id].includes(item.playerId),
+  );
   state.returnGroups.forEach((group) => {
     if ([left.id, right.id].includes(group.winnerId) || [left.id, right.id].includes(group.loserId)) {
       group.active = false;
@@ -409,6 +452,7 @@ export function adminAddToQueue(state, tableId, playerId) {
   state.undoStack.push(snapshot(state));
   state.undoStack = state.undoStack.slice(-20);
 
+  state.pendingDecisions = (state.pendingDecisions || []).filter((item) => item.playerId !== player.id);
   // O administrador pode transferir o atleta sem duplicar o estado ativo.
   for (const item of state.tables) {
     item.queue = item.queue.filter((id) => id !== player.id);
@@ -446,6 +490,7 @@ export function adminRemoveFromQueue(state, playerId) {
   if (!player) throw new Error('Atleta não encontrado.');
   const active = activeLocation(state, player.id);
   if (!active) return { ok: true, message: `${player.name} não está em nenhuma fila.` };
+  if (active.type === 'decidindo') return declinePendingDecision(state, player.id);
   if (active.type === 'jogando') throw new Error('Quem está jogando deve sair pelo resultado da partida.');
 
   state.undoStack.push(snapshot(state));
@@ -465,11 +510,56 @@ export function adminRemoveFromQueue(state, playerId) {
   return { ok: true, message: `${player.name} retirado da ${table.name}.` };
 }
 
+export function pendingDecisionFor(state, playerId) {
+  return (state.pendingDecisions || []).find((item) => item.playerId === playerId) || null;
+}
+
+export function decideContinueQueue(state, playerId) {
+  const pending = pendingDecisionFor(state, playerId);
+  if (!pending) throw new Error('Não há decisão pendente para este atleta.');
+  const table = tableById(state, pending.tableId);
+  const player = playerById(state, playerId);
+  if (!table || !player) throw new Error('Mesa ou atleta não encontrado.');
+
+  state.pendingDecisions = state.pendingDecisions.filter((item) => item.playerId !== playerId);
+
+  if ((!table.leftPlayerId || !table.rightPlayerId) && table.queue.length === 0) {
+    if (!table.leftPlayerId) table.leftPlayerId = playerId;
+    else table.rightPlayerId = playerId;
+    refreshTableStatus(table);
+    table.lastMessage = table.status === 'chamados'
+      ? 'Jogadores chamados para a mesa'
+      : 'Aguardando adversário';
+    return {
+      ok: true,
+      message: `Você continua na ${table.name} e foi chamado para a mesa.`,
+      active: activeLocation(state, playerId),
+    };
+  }
+
+  insertIntoQueue(state, table, playerId);
+  const active = activeLocation(state, playerId);
+  return {
+    ok: true,
+    message: `Você continua na ${table.name}, no final da fila, posição ${active.position}.`,
+    active,
+  };
+}
+
+export function declinePendingDecision(state, playerId) {
+  const pending = pendingDecisionFor(state, playerId);
+  if (!pending) return { ok: true, message: 'Você não está em nenhuma fila.' };
+  state.pendingDecisions = state.pendingDecisions.filter((item) => item.playerId !== playerId);
+  removeReturnMembership(state, playerId);
+  return { ok: true, message: `Você saiu da Mesa ${pending.tableNumber}.` };
+}
+
 export function undoLast(state) {
   const previous = state.undoStack.pop();
   if (!previous) throw new Error('Não há clique para desfazer.');
   state.tables = previous.tables;
   state.returnGroups = previous.returnGroups;
+  state.pendingDecisions = previous.pendingDecisions || [];
   state.history = previous.history;
   return { ok: true, message: 'Último registro desfeito.' };
 }
@@ -497,6 +587,9 @@ export function resetTable(state, tableId) {
   state.returnGroups.forEach((group) => {
     if (String(group.tableId) === String(tableId)) group.active = false;
   });
+  state.pendingDecisions = (state.pendingDecisions || []).filter(
+    (item) => String(item.tableId) !== String(tableId),
+  );
   return { ok: true, message: `${table.name} reiniciada.` };
 }
 
