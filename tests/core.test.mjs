@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
   activeLocation,
+  adminAssignPlayers,
+  adminDefineWinner,
   createInitialState,
   DEMO_PLAYERS,
   identifyPlayer,
@@ -107,6 +109,28 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   undoLast(state);
   assert.equal(tableByNumber(state, 1).leftSets, 0);
   assert.equal(tableByNumber(state, 1).status, 'jogando');
+}
+
+// Administrador escolhe atletas, coloca na mesa e define vencedor/perdedor.
+{
+  const state = createInitialState();
+  joinQueue(state, 'p01', 1);
+  joinQueue(state, 'p02', 1);
+  joinQueue(state, 'p03', 1);
+  joinQueue(state, 'p04', 1);
+  adminAssignPlayers(state, 2, 'p03', 'p04');
+  const table = tableByNumber(state, 2);
+  assert.equal(table.leftPlayerId, 'p03');
+  assert.equal(table.rightPlayerId, 'p04');
+  assert.deepEqual(tableByNumber(state, 1).queue, []);
+  assert.equal(activeLocation(state, 'p03').tableNumber, 2);
+  const result = adminDefineWinner(state, 2, 'right', 1);
+  assert.equal(result.winnerId, 'p04');
+  assert.equal(result.loserId, 'p03');
+  assert.equal(result.score, '1 a 2'); // placar esquerda a direita
+  assert.equal(table.rightPlayerId, 'p04');
+  assert.equal(table.leftPlayerId, null);
+  assert.equal(activeLocation(state, 'p03'), null);
 }
 
 console.log('Todos os testes da lógica principal passaram.');
