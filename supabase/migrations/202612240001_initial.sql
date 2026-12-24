@@ -132,6 +132,17 @@ create table if not exists public.pending_return_decisions (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.tournaments (
+  id uuid primary key,
+  club_id uuid not null references public.clubs(id) on delete cascade,
+  name text not null,
+  data jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.tournaments enable row level security;
+
 create table if not exists public.match_events (
   id uuid primary key default gen_random_uuid(),
   club_id uuid not null references public.clubs(id) on delete cascade,
@@ -401,6 +412,10 @@ begin
         from public.pending_return_decisions d
         join public.game_tables t on t.id = d.table_id
        where d.club_id = v_club.id
+    ), '[]'::jsonb),
+    'championships', coalesce((
+      select jsonb_agg(t.data order by t.updated_at desc)
+        from public.tournaments t where t.club_id = v_club.id
     ), '[]'::jsonb),
     'history', coalesce((
       select jsonb_agg(
@@ -1389,6 +1404,34 @@ end;
 $$;
 
 grant execute on function public.undo_point(uuid, text) to authenticated;
+
+
+create or replace function public.admin_save_championship(
+  p_club_slug text,
+  p_championship jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_club public.clubs%rowtype;
+begin
+  select * into v_club from public.clubs where slug = p_club_slug;
+  if not found then raise exception 'Clube não encontrado.'; end if;
+  if not public.is_club_member(v_club.id) then raise exception 'Acesso negado.'; end if;
+  insert into public.tournaments(id, club_id, name, data)
+  values ((p_championship->>'id')::uuid, v_club.id,
+          coalesce(p_championship->>'name', 'Campeonato'), p_championship)
+  on conflict (id) do update
+    set name = excluded.name, data = excluded.data, updated_at = now()
+    where public.tournaments.club_id = v_club.id;
+  return jsonb_build_object('ok', true, 'message', 'Campeonato salvo.');
+end;
+$$;
+
+grant execute on function public.admin_save_championship(text, jsonb) to authenticated;
 
 create or replace function public.admin_add_to_queue(
   p_table_id uuid,
