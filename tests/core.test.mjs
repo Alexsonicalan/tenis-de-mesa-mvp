@@ -208,4 +208,15 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(tableByNumber(state, 1).rightSets, 0);
 }
 
+// Administrador pode definir placar oficial aberto, inclusive 4 a 3.
+{
+  const state = createInitialState();
+  adminAssignPlayers(state, 1, 'p01', 'p02');
+  const result = adminDefineWinner(state, 1, 'right', 3, 4);
+  assert.equal(result.score, '3 a 4');
+  assert.equal(result.winnerId, 'p02');
+  assert.equal(result.loserId, 'p01');
+  assert.throws(() => adminDefineWinner(state, 1, 'left', 4, 4));
+}
+
 console.log('Todos os testes da lógica principal passaram.');
