@@ -50,6 +50,7 @@ create table if not exists public.game_tables (
   right_sets integer not null default 0 check (right_sets >= 0),
   status text not null default 'livre' check (status in ('livre','aguardando','chamados','jogando')),
   both_leave_after_decider boolean not null default false,
+  sets_to_win integer not null default 2 check (sets_to_win between 1 and 7),
   last_message text not null default 'Mesa livre',
   current_match_id uuid,
   updated_at timestamptz not null default now(),
@@ -353,6 +354,7 @@ begin
           'rightSets', t.right_sets,
           'status', t.status,
           'bothLeaveAfterDecider', t.both_leave_after_decider,
+          'setsToWin', t.sets_to_win,
           'lastMessage', t.last_message,
           'queue', coalesce((
             select jsonb_agg(q.player_id order by q.position, q.created_at)
@@ -714,17 +716,20 @@ begin
   v_winner_id := case when p_side = 'left' then v_table.left_player_id else v_table.right_player_id end;
   v_loser_id := case when p_side = 'left' then v_table.right_player_id else v_table.left_player_id end;
 
-  if v_left_sets = 1 and v_right_sets = 1 then
+  if coalesce(v_table.sets_to_win, 2) > 1
+     and v_left_sets = coalesce(v_table.sets_to_win, 2) - 1
+     and v_right_sets = coalesce(v_table.sets_to_win, 2) - 1 then
     update public.game_tables
-       set left_sets = 1, right_sets = 1,
+       set left_sets = v_left_sets, right_sets = v_right_sets,
            both_leave_after_decider = v_queue_count >= v_threshold,
            last_message = case when v_queue_count >= v_threshold
-             then '1 a 1: haverá set decisivo e depois os dois sairão'
-             else '1 a 1: set decisivo' end,
+             then v_left_sets || ' a ' || v_right_sets || ': haverá set decisivo e depois os dois sairão'
+             else v_left_sets || ' a ' || v_right_sets || ': set decisivo' end,
            updated_at = now()
      where id = p_table_id;
     if v_table.current_match_id is not null then
-      update public.matches set left_sets = 1, right_sets = 1 where id = v_table.current_match_id;
+      update public.matches set left_sets = v_left_sets, right_sets = v_right_sets
+       where id = v_table.current_match_id;
     end if;
     insert into public.match_events(club_id, table_id, match_id, player_id, event_type, side, event_key, payload)
     values (v_table.club_id, p_table_id, v_table.current_match_id, v_winner_id,
@@ -732,11 +737,13 @@ begin
             jsonb_build_object('snapshot', v_snapshot,
               'result', jsonb_build_object('ok', true, 'finished', false, 'score', '1 a 1',
                 'message', 'Set registrado: 1 a 1.')));
-    return jsonb_build_object('ok', true, 'finished', false, 'score', '1 a 1',
-      'message', 'Set registrado: 1 a 1.');
+    return jsonb_build_object('ok', true, 'finished', false,
+      'score', v_left_sets || ' a ' || v_right_sets,
+      'message', 'Set registrado: ' || v_left_sets || ' a ' || v_right_sets || '.');
   end if;
 
-  if (p_side = 'left' and v_left_sets < 2) or (p_side = 'right' and v_right_sets < 2) then
+  if (p_side = 'left' and v_left_sets < coalesce(v_table.sets_to_win, 2))
+     or (p_side = 'right' and v_right_sets < coalesce(v_table.sets_to_win, 2)) then
     update public.game_tables
        set left_sets = v_left_sets, right_sets = v_right_sets,
            last_message = 'Set registrado: ' || v_left_sets || ' a ' || v_right_sets,
@@ -1205,6 +1212,38 @@ $$;
 
 grant execute on function public.admin_assign_players(uuid, uuid, uuid) to authenticated;
 grant execute on function public.admin_define_winner(uuid, text, integer, integer) to authenticated;
+
+
+create or replace function public.admin_set_sets_to_win(
+  p_table_id uuid,
+  p_sets_to_win integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_table public.game_tables%rowtype;
+begin
+  if p_sets_to_win < 1 or p_sets_to_win > 7 then
+    raise exception 'Informe de 1 a 7 sets para vencer.';
+  end if;
+  select * into v_table from public.game_tables where id = p_table_id for update;
+  if not found then raise exception 'Mesa não encontrada.'; end if;
+  if not public.is_club_member(v_table.club_id) then raise exception 'Acesso negado.'; end if;
+  update public.game_tables
+     set sets_to_win = p_sets_to_win,
+         last_message = 'Formato da ' || v_table.name || ': vence quem chegar primeiro a '
+           || p_sets_to_win || case when p_sets_to_win = 1 then ' set.' else ' sets.' end,
+         updated_at = now()
+   where id = p_table_id;
+  return jsonb_build_object('ok', true,
+    'message', 'Formato salvo: vence quem chegar primeiro a ' || p_sets_to_win || ' sets.');
+end;
+$$;
+
+grant execute on function public.admin_set_sets_to_win(uuid, integer) to authenticated;
 
 create or replace function public.admin_add_to_queue(
   p_table_id uuid,
