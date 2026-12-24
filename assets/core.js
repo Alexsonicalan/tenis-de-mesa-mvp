@@ -114,7 +114,7 @@ export function activeLocation(state, playerId) {
 function refreshTableStatus(table, keepPlaying = false) {
   const occupied = [table.leftPlayerId, table.rightPlayerId].filter(Boolean).length;
   if (keepPlaying && occupied === 2) table.status = 'jogando';
-  else if (occupied === 2) table.status = 'chamados';
+  else if (occupied === 2) table.status = 'jogando';
   else if (occupied === 1) table.status = 'aguardando';
   else table.status = 'livre';
 }
@@ -206,7 +206,7 @@ export function joinQueue(state, playerId, tableId, { transfer = false } = {}) {
     if (!table.leftPlayerId) table.leftPlayerId = playerId;
     else table.rightPlayerId = playerId;
     refreshTableStatus(table);
-    table.lastMessage = table.status === 'chamados' ? 'Jogadores chamados para a mesa' : 'Aguardando adversário';
+    table.lastMessage = table.status === 'jogando' ? 'Partida iniciada automaticamente' : 'Aguardando adversário';
   } else {
     insertIntoQueue(state, table, playerId);
   }
@@ -402,8 +402,8 @@ export function adminAssignPlayers(state, tableId, leftPlayerId, rightPlayerId) 
   table.leftSets = 0;
   table.rightSets = 0;
   table.bothLeaveAfterDecider = false;
-  table.status = 'chamados';
-  table.lastMessage = 'Atletas definidos pelo administrador';
+  table.status = 'jogando';
+  table.lastMessage = 'Partida iniciada automaticamente';
   return { ok: true, message: `${left.name} e ${right.name} colocados na ${table.name}.` };
 }
 
@@ -472,8 +472,8 @@ export function adminAddToQueue(state, tableId, playerId) {
     if (!table.leftPlayerId) table.leftPlayerId = player.id;
     else table.rightPlayerId = player.id;
     refreshTableStatus(table);
-    table.lastMessage = table.status === 'chamados'
-      ? 'Jogadores chamados para a mesa'
+    table.lastMessage = table.status === 'jogando'
+      ? 'Partida iniciada automaticamente'
       : 'Aguardando adversário';
     return { ok: true, message: `${player.name} foi chamado para a ${table.name}.` };
   }
@@ -527,8 +527,8 @@ export function decideContinueQueue(state, playerId) {
     if (!table.leftPlayerId) table.leftPlayerId = playerId;
     else table.rightPlayerId = playerId;
     refreshTableStatus(table);
-    table.lastMessage = table.status === 'chamados'
-      ? 'Jogadores chamados para a mesa'
+    table.lastMessage = table.status === 'jogando'
+      ? 'Partida iniciada automaticamente'
       : 'Aguardando adversário';
     return {
       ok: true,
