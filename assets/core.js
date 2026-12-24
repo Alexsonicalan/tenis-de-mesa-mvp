@@ -268,7 +268,9 @@ function finishMatch(state, table, winnerSide) {
   const winnerId = winnerSide === 'left' ? leftId : rightId;
   const loserId = winnerSide === 'left' ? rightId : leftId;
   const score = `${table.leftSets} a ${table.rightSets}`;
-  const decidingSet = table.leftSets + table.rightSets === 3;
+  const winnerSets = winnerSide === 'left' ? table.leftSets : table.rightSets;
+  const loserSets = winnerSide === 'left' ? table.rightSets : table.leftSets;
+  const decidingSet = loserSets === winnerSets - 1;
   const bothLeave = decidingSet
     && (table.bothLeaveAfterDecider || table.queue.length >= Number(state.settings.queueThreshold || 2));
 
@@ -411,20 +413,24 @@ export function adminAssignPlayers(state, tableId, leftPlayerId, rightPlayerId) 
   return { ok: true, message: `${left.name} e ${right.name} colocados na ${table.name}.` };
 }
 
-export function adminDefineWinner(state, tableId, winnerSide, loserSets = 0) {
+export function adminDefineWinner(state, tableId, winnerSide, loserSets = 0, winnerSets = 2) {
   const table = tableById(state, tableId);
   if (!table) throw new Error('Mesa não encontrada.');
   if (!['left', 'right'].includes(winnerSide)) throw new Error('Lado inválido.');
   if (!table.leftPlayerId || !table.rightPlayerId) throw new Error('Coloque dois atletas na mesa primeiro.');
   const cleanLoserSets = Number(loserSets);
-  if (![0, 1].includes(cleanLoserSets)) throw new Error('Placar inválido. Use 2 a 0 ou 2 a 1.');
+  const cleanWinnerSets = Number(winnerSets);
+  if (!Number.isInteger(cleanWinnerSets) || cleanWinnerSets < 1 || cleanWinnerSets > 7
+      || !Number.isInteger(cleanLoserSets) || cleanLoserSets < 0 || cleanLoserSets >= cleanWinnerSets) {
+    throw new Error('Placar inválido. Informe os sets de cada atleta; o vencedor precisa ter mais sets, até 7.');
+  }
 
   state.undoStack.push(snapshot(state));
   state.undoStack = state.undoStack.slice(-20);
 
-  table.leftSets = winnerSide === 'left' ? 2 : cleanLoserSets;
-  table.rightSets = winnerSide === 'right' ? 2 : cleanLoserSets;
-  table.bothLeaveAfterDecider = cleanLoserSets === 1
+  table.leftSets = winnerSide === 'left' ? cleanWinnerSets : cleanLoserSets;
+  table.rightSets = winnerSide === 'right' ? cleanWinnerSets : cleanLoserSets;
+  table.bothLeaveAfterDecider = cleanLoserSets === cleanWinnerSets - 1
     && table.queue.length >= Number(state.settings.queueThreshold || 2);
   const result = finishMatch(state, table, winnerSide);
   const winner = playerById(state, result.winnerId);
@@ -433,7 +439,7 @@ export function adminDefineWinner(state, tableId, winnerSide, loserSets = 0) {
     ok: true,
     finished: true,
     ...result,
-    message: `${winner?.name || 'Vencedor'} ganhou de ${loser?.name || 'perdedor'} por 2 a ${cleanLoserSets}.`,
+    message: `${winner?.name || 'Vencedor'} ganhou de ${loser?.name || 'perdedor'} por ${cleanWinnerSets} a ${cleanLoserSets}.`,
   };
 }
 
