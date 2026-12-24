@@ -22,7 +22,7 @@ Base local do sistema de mesas, filas por QR Code e rodízio de tênis de mesa.
 - Retorno à mesma fila com vencedor antes do perdedor, atrás de quem já esperava.
 - Ao fim da partida, o celular do perdedor pergunta se ele continua na mesma mesa ou muda: continuando, entra automaticamente no final da fila; mudando, vê as outras mesas com quantidade e nomes dos inscritos em cada fila. Quando os dois saem após o set decisivo, vencedor e perdedor recebem a mesma pergunta.
 - Tela própria de login do administrador (`#/login`), com recuperação de senha e proteção das telas de Administração e Controle; a aba Administração fica oculta para o usuário comum e só aparece após login de administrador do clube.
-- Administração simples: escolher atletas e colocá-los manualmente nas mesas, colocar outras pessoas nas filas e retirá-las, definir vencedor/perdedor por 2 a 0 ou 2 a 1, cadastrar jogadores, ajustar a regra do 1 a 1, QR Codes, reinício de mesa e histórico.
+- Administração simples: escolher atletas e colocá-los manualmente nas mesas, colocar outras pessoas nas filas e retirá-las, definir vencedor/perdedor digitando livremente os sets de cada atleta, inclusive partidas oficiais em melhor de 7 sets, cadastrar jogadores, ajustar a regra do 1 a 1, QR Codes, reinício de mesa e histórico.
 - Modo demonstração completo no navegador quando o Supabase não está configurado.
 - Integração Supabase preparada por configuração pública, RPCs e Realtime.
 - Migração SQL com tabelas, RLS, trava no banco, RPCs essenciais e seed de demonstração.
@@ -99,7 +99,7 @@ Também é possível publicar pela branch, sem Actions, porque o site é estáti
 2. Abra o **SQL Editor**.
 3. Execute `supabase/migrations/202612240001_initial.sql`.
 4. Execute `supabase/seed.sql` (cria 4 mesas e 20 atletas de teste).
-5. Se o banco tiver sido criado antes do controle manual, execute também `supabase/migrations/202612240002_admin_manual.sql`, `supabase/migrations/202612240003_admin_queue.sql` e `supabase/migrations/202612240004_pending_decision.sql` e `supabase/migrations/202612240005_auto_start.sql` e `supabase/migrations/202612240006_hide_admin.sql` e `supabase/migrations/202612240007_own_win.sql`.
+5. Se o banco tiver sido criado antes do controle manual, execute também `supabase/migrations/202612240002_admin_manual.sql`, `supabase/migrations/202612240003_admin_queue.sql` e `supabase/migrations/202612240004_pending_decision.sql` e `supabase/migrations/202612240005_auto_start.sql` e `supabase/migrations/202612240006_hide_admin.sql` e `supabase/migrations/202612240007_own_win.sql` e `supabase/migrations/202612240008_open_score.sql`.
 6. Em **Project Settings → API**, copie:
    - Project URL;
    - chave pública `anon`/`publishable`.
