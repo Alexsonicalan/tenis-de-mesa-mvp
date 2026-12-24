@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#082f6f">
+  <meta name="description" content="Mesas, filas e rodízio de tênis de mesa em tempo real.">
+  <title>Tênis de Mesa — Mesas e Filas</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/tv" aria-label="Ir para a tela da TV">
+      <span class="brand-ball" aria-hidden="true"></span>
+      <span><strong>Tênis de Mesa</strong><small>Mesas, filas e rodízio</small></span>
+    </a>
+    <nav aria-label="Navegação principal">
+      <a href="#/tv" data-route="tv">TV</a>
+      <a href="#/controle" data-route="controle">Controle</a>
+      <a href="#/fila" data-route="fila">Fila / QR Code</a>
+      <a href="#/admin" data-route="admin">Administração</a>
+    </nav>
+    <span id="mode-badge" class="mode-badge">Carregando…</span>
+  </header>
+
+  <main id="app" class="app" aria-live="polite"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer>
+    MVP local pronto para GitHub Pages + Supabase. Sem Supabase configurado, funciona em demonstração neste navegador.
+  </footer>
+
+  <script src="assets/config.js"></script>
+  <script type="module" src="assets/app.js"></script>
+</body>
+</html>
