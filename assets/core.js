@@ -770,3 +770,292 @@ export function computeStats(history = [], players = [], moduleFilter = 'todos')
     items,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Modo campeonato — regras configuradas a partir do Manual Tênis de Mesa
+// Brasil (CBTM), item 1.9.1 (sistema de competição individual):
+// - menos de 3 atletas: categoria cancelada ou atletas alocados em outra;
+// - até 5 atletas: grupo único, todos contra todos, classificação final direta;
+// - grupos de 3 ou 4 atletas, alocação pelo sistema COBRA (serpente por
+//   ranking: 1,2,3...G, depois G...3,2,1), evitando atletas do mesmo clube
+//   no mesmo grupo sempre que possível;
+// - desempate nos grupos: empate entre 2 = confronto direto; empate entre
+//   3 ou mais = razão de partidas, depois sets, depois pontos (somente nos
+//   jogos entre os empatados) e, por último, sorteio;
+// - 49 a 64 inscritos: 16 cabeças de chave + grupos de 3/4 com o restante;
+// - 65 a 128: 32 cabeças de chave + grupos de 3/4 com o restante;
+// - 129 ou mais: eliminatória simples, sem fase de grupos, 32 cabeças;
+// - byes podem ajustar a chave eliminatória;
+// - W.O.: atleta eliminado da categoria; na fase de grupos os resultados
+//   anteriores são anulados; na eliminatória, não;
+// - partidas em melhor de sets ímpares de 11 pontos (melhor de 3, 5, 7...);
+// - classificação final: campeão = vencedor da final, 2º = perdedor da
+//   final, 3º = perdedores das semifinais, 5º = quartas, 9º = oitavas.
+// Adaptações configuráveis do clube (o manual não fixa para até 48):
+// grupos de 3/4 com os 2 primeiros avançando à eliminatória.
+// ---------------------------------------------------------------------------
+
+export const CHAMPIONSHIP_RULES = {
+  minAthletes: 3,
+  singleGroupMax: 5,
+  groupMinSize: 3,
+  groupMaxSize: 4,
+  advancePerGroup: 2,
+  pointsWin: 2,
+  pointsLoss: 1,
+  pointsWalkover: 0,
+  seedBands: [
+    { maxAthletes: 48, seeds: 0, groupStage: true },
+    { maxAthletes: 64, seeds: 16, groupStage: true },
+    { maxAthletes: 128, seeds: 32, groupStage: true },
+    { maxAthletes: Infinity, seeds: 32, groupStage: false },
+  ],
+};
+
+function nextPowerOfTwo(value) {
+  let size = 1;
+  while (size < value) size *= 2;
+  return size;
+}
+
+export function phaseName(bracketSize, roundIndex) {
+  const remaining = bracketSize / (2 ** roundIndex);
+  if (remaining <= 2) return 'Final';
+  if (remaining === 4) return 'Semifinais';
+  if (remaining === 8) return 'Quartas de final';
+  if (remaining === 16) return 'Oitavas de final';
+  return `Fase de ${remaining}`;
+}
+
+// Ordem padrão de cabeças de chave numa chave eliminatória.
+export function bracketSeedOrder(size) {
+  let order = [1, 2];
+  while (order.length < size) {
+    const next = [];
+    const sum = order.length * 2 + 1;
+    for (const seed of order) next.push(seed, sum - seed);
+    order = next;
+  }
+  return order.slice(0, size);
+}
+
+export function planChampionship(athleteCount, options = {}) {
+  const rules = { ...CHAMPIONSHIP_RULES, ...options };
+  const count = Number(athleteCount);
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error('Informe o número de atletas.');
+  }
+  if (count < rules.minAthletes) {
+    return {
+      athleteCount: count, format: 'cancelada', seeds: 0, groupStage: false,
+      groupCount: 0, groupSizes: [], qualifiers: 0, bracketSize: 0, byes: 0,
+      message: 'Menos de 3 atletas: categoria cancelada ou atletas alocados em outra categoria (CBTM 1.9.1.1).',
+    };
+  }
+  if (count <= rules.singleGroupMax) {
+    return {
+      athleteCount: count, format: 'grupo-unico', seeds: 0, groupStage: true,
+      groupCount: 1, groupSizes: [count], qualifiers: 0, bracketSize: 0, byes: 0,
+      message: 'Até 5 atletas: grupo único, todos contra todos, classificação final pela posição no grupo (CBTM 1.9.1.2).',
+    };
+  }
+  const band = rules.seedBands.find((item) => count <= item.maxAthletes);
+  if (!band.groupStage) {
+    const bracketSize = nextPowerOfTwo(count);
+    return {
+      athleteCount: count, format: 'eliminatoria', seeds: band.seeds,
+      groupStage: false, groupCount: 0, groupSizes: [],
+      qualifiers: count, bracketSize, byes: bracketSize - count,
+      message: '129 ou mais: eliminatória simples, sem fase de grupos, 32 cabeças de chave (CBTM 1.9.1.7).',
+    };
+  }
+  const groupAthletes = count - band.seeds;
+  const groupCount = Math.ceil(groupAthletes / rules.groupMaxSize);
+  const base = Math.floor(groupAthletes / groupCount);
+  const extra = groupAthletes % groupCount;
+  const groupSizes = Array.from({ length: groupCount },
+    (_, index) => base + (index < extra ? 1 : 0));
+  const qualifiersFromGroups = band.seeds
+    ? Math.min(groupCount * rules.advancePerGroup, 32 - band.seeds > 0 ? 32 - band.seeds : groupCount * rules.advancePerGroup)
+    : groupCount * rules.advancePerGroup;
+  const qualifiers = band.seeds + qualifiersFromGroups;
+  const bracketSize = nextPowerOfTwo(Math.max(qualifiers, 2));
+  return {
+    athleteCount: count,
+    format: band.seeds ? 'cabecas-mais-grupos' : 'grupos-mais-eliminatoria',
+    seeds: band.seeds, groupStage: true, groupCount, groupSizes,
+    groupAthletes, qualifiersFromGroups, qualifiers,
+    bracketSize, byes: bracketSize - qualifiers,
+    message: band.seeds
+      ? `${band.seeds} cabeças de chave aguardam a eliminatória; os outros ${groupAthletes} atletas jogam em ${groupCount} grupos de 3/4 (CBTM 1.9.1.7).`
+      : `${groupCount} grupos de 3/4 atletas; os ${rules.advancePerGroup} primeiros de cada grupo avançam à eliminatória.`,
+  };
+}
+
+// Alocação COBRA (serpente): atletas já ordenados por ranking/força.
+export function buildGroups(seededPlayers, groupCount) {
+  const groups = Array.from({ length: groupCount }, (_, index) => ({
+    name: `Grupo ${String.fromCharCode(65 + index)}`,
+    players: [],
+  }));
+  seededPlayers.forEach((player, index) => {
+    const round = Math.floor(index / groupCount);
+    const position = index % groupCount;
+    const groupIndex = round % 2 === 0 ? position : groupCount - 1 - position;
+    groups[groupIndex].players.push({ ...player, seed: index + 1 });
+  });
+  return groups;
+}
+
+export function groupMatches(group) {
+  const matches = [];
+  const players = group.players;
+  for (let i = 0; i < players.length; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      matches.push({
+        group: group.name,
+        leftId: players[i].id, rightId: players[j].id,
+        leftName: players[i].name, rightName: players[j].name,
+      });
+    }
+  }
+  return matches;
+}
+
+// Classificação do grupo com desempates CBTM 1.9.1.6.
+// matches: [{leftId,rightId,winnerId,leftSets,rightSets,setScores,walkoverId}]
+export function computeGroupStandings(players, matches) {
+  const rows = new Map(players.map((player) => [player.id, {
+    id: player.id, name: player.name, played: 0, wins: 0, losses: 0,
+    points: 0, setsWon: 0, setsLost: 0, pointsWon: 0, pointsLost: 0,
+    walkover: false,
+  }]));
+  const finished = matches.filter((match) => match.winnerId);
+  for (const match of finished) {
+    const left = rows.get(match.leftId);
+    const right = rows.get(match.rightId);
+    if (!left || !right) continue;
+    left.played += 1; right.played += 1;
+    left.setsWon += match.leftSets || 0; left.setsLost += match.rightSets || 0;
+    right.setsWon += match.rightSets || 0; right.setsLost += match.leftSets || 0;
+    for (const set of match.setScores || []) {
+      left.pointsWon += set.left || 0; left.pointsLost += set.right || 0;
+      right.pointsWon += set.right || 0; right.pointsLost += set.left || 0;
+    }
+    const winner = match.winnerId === match.leftId ? left : right;
+    const loser = match.winnerId === match.leftId ? right : left;
+    winner.wins += 1; winner.points += CHAMPIONSHIP_RULES.pointsWin;
+    loser.losses += 1;
+    loser.points += match.walkoverId === loser.id
+      ? CHAMPIONSHIP_RULES.pointsWalkover : CHAMPIONSHIP_RULES.pointsLoss;
+    if (match.walkoverId) rows.get(match.walkoverId).walkover = true;
+  }
+  const ratio = (won, lost) => (won + lost === 0 ? 0 : won / (won + lost));
+  const tiedStats = (ids) => {
+    const stats = new Map(ids.map((id) => [id,
+      { wins: 0, losses: 0, setsWon: 0, setsLost: 0, pointsWon: 0, pointsLost: 0 }]));
+    for (const match of finished) {
+      if (!stats.has(match.leftId) || !stats.has(match.rightId)) continue;
+      const left = stats.get(match.leftId);
+      const right = stats.get(match.rightId);
+      left.setsWon += match.leftSets || 0; left.setsLost += match.rightSets || 0;
+      right.setsWon += match.rightSets || 0; right.setsLost += match.leftSets || 0;
+      for (const set of match.setScores || []) {
+        left.pointsWon += set.left || 0; left.pointsLost += set.right || 0;
+        right.pointsWon += set.right || 0; right.pointsLost += set.left || 0;
+      }
+      if (match.winnerId === match.leftId) { left.wins += 1; right.losses += 1; }
+      else { right.wins += 1; left.losses += 1; }
+    }
+    return stats;
+  };
+  const sorted = [...rows.values()].sort((a, b) => b.points - a.points);
+  const result = [];
+  let index = 0;
+  while (index < sorted.length) {
+    let end = index + 1;
+    while (end < sorted.length && sorted[end].points === sorted[index].points) end++;
+    const tied = sorted.slice(index, end);
+    if (tied.length === 2) {
+      const direct = finished.find((match) =>
+        [match.leftId, match.rightId].includes(tied[0].id)
+        && [match.leftId, match.rightId].includes(tied[1].id));
+      if (direct) tied.sort((a) => (a.id === direct.winnerId ? -1 : 1));
+    } else if (tied.length > 2) {
+      const stats = tiedStats(tied.map((row) => row.id));
+      tied.sort((a, b) => {
+        const sa = stats.get(a.id); const sb = stats.get(b.id);
+        return ratio(sb.wins, sb.losses) - ratio(sa.wins, sa.losses)
+          || ratio(sb.setsWon, sb.setsLost) - ratio(sa.setsWon, sa.setsLost)
+          || ratio(sb.pointsWon, sb.pointsLost) - ratio(sa.pointsWon, sa.pointsLost);
+      });
+    }
+    result.push(...tied);
+    index = end;
+  }
+  return result.map((row, position) => ({ ...row, position: position + 1 }));
+}
+
+// Chave eliminatória: slots ordenados por força (1 = mais forte).
+// slots: [{label, playerId?}] — byes vão para os slots mais fortes.
+export function buildBracket(slots) {
+  const size = nextPowerOfTwo(Math.max(slots.length, 2));
+  const order = bracketSeedOrder(size);
+  const rounds = [];
+  const firstRound = [];
+  for (let i = 0; i < size; i += 2) {
+    const left = slots[order[i] - 1] || { label: 'Bye', bye: true };
+    const right = slots[order[i + 1] - 1] || { label: 'Bye', bye: true };
+    firstRound.push({
+      phase: phaseName(size, 0), match: i / 2 + 1, left, right,
+      winnerLabel: left.bye ? right.label : right.bye ? left.label : null,
+    });
+  }
+  rounds.push({ phase: phaseName(size, 0), matches: firstRound });
+  let matchesInRound = size / 4;
+  let roundIndex = 1;
+  while (matchesInRound >= 1) {
+    rounds.push({
+      phase: phaseName(size, roundIndex),
+      matches: Array.from({ length: matchesInRound }, (_, i) => ({
+        phase: phaseName(size, roundIndex), match: i + 1,
+        left: { label: `Vencedor do jogo ${i * 2 + 1}` },
+        right: { label: `Vencedor do jogo ${i * 2 + 2}` },
+      })),
+    });
+    matchesInRound /= 2;
+    roundIndex += 1;
+  }
+  return { size, byes: size - slots.length, rounds };
+}
+
+// Gera grupos + jogos + chave a partir da lista de atletas (ordem = ranking).
+export function generateChampionship(players, options = {}) {
+  const plan = planChampionship(players.length, options);
+  if (plan.format === 'cancelada') return { plan, groups: [], matches: [], bracket: null };
+  if (plan.format === 'grupo-unico') {
+    const groups = [{ name: 'Grupo único', players: players.map((p, i) => ({ ...p, seed: i + 1 })) }];
+    return { plan, groups, matches: groupMatches(groups[0]), bracket: null };
+  }
+  if (plan.format === 'eliminatoria') {
+    const slots = players.map((player, i) => ({
+      label: `${i + 1}º ${player.name}`, playerId: player.id,
+    }));
+    return { plan, groups: [], matches: [], bracket: buildBracket(slots) };
+  }
+  const seeds = players.slice(0, plan.seeds);
+  const groupPlayers = players.slice(plan.seeds);
+  const groups = buildGroups(groupPlayers, plan.groupCount);
+  const matches = groups.flatMap((group) => groupMatches(group));
+  // Slots da eliminatória: cabeças primeiro; depois 1ºs de grupo, 2ºs de grupo...
+  const slots = seeds.map((player, i) => ({
+    label: `Cabeça ${i + 1} — ${player.name}`, playerId: player.id,
+  }));
+  for (let place = 1; place <= CHAMPIONSHIP_RULES.advancePerGroup; place++) {
+    for (const group of groups) {
+      if (slots.length >= plan.qualifiers) break;
+      slots.push({ label: `${place}º do ${group.name}` });
+    }
+  }
+  return { plan, groups, matches, bracket: buildBracket(slots) };
+}
