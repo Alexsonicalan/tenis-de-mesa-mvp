@@ -390,6 +390,81 @@ export function adminDefineWinner(state, tableId, winnerSide, loserSets = 0) {
   };
 }
 
+export function adminAddToQueue(state, tableId, playerId) {
+  const table = tableById(state, tableId);
+  const player = playerById(state, playerId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (!player) throw new Error('Escolha um atleta.');
+
+  const active = activeLocation(state, player.id);
+  if (active && String(active.tableId) === String(table.id)) {
+    return {
+      ok: true,
+      message: active.type === 'aguardando'
+        ? `${player.name} já está na fila da ${table.name}, posição ${active.position}.`
+        : `${player.name} já está na ${table.name}.`,
+    };
+  }
+
+  state.undoStack.push(snapshot(state));
+  state.undoStack = state.undoStack.slice(-20);
+
+  // O administrador pode transferir o atleta sem duplicar o estado ativo.
+  for (const item of state.tables) {
+    item.queue = item.queue.filter((id) => id !== player.id);
+    if (String(item.id) !== String(table.id)
+      && (item.leftPlayerId === player.id || item.rightPlayerId === player.id)) {
+      if (item.leftPlayerId === player.id) item.leftPlayerId = null;
+      if (item.rightPlayerId === player.id) item.rightPlayerId = null;
+      item.leftSets = 0;
+      item.rightSets = 0;
+      item.bothLeaveAfterDecider = false;
+      fillTableFromQueue(item);
+    }
+  }
+  removeReturnMembership(state, player.id, table.id);
+
+  if ((!table.leftPlayerId || !table.rightPlayerId) && table.queue.length === 0) {
+    if (!table.leftPlayerId) table.leftPlayerId = player.id;
+    else table.rightPlayerId = player.id;
+    refreshTableStatus(table);
+    table.lastMessage = table.status === 'chamados'
+      ? 'Jogadores chamados para a mesa'
+      : 'Aguardando adversário';
+    return { ok: true, message: `${player.name} foi chamado para a ${table.name}.` };
+  }
+
+  table.queue.push(player.id);
+  return {
+    ok: true,
+    message: `${player.name} colocado na fila da ${table.name}, posição ${table.queue.length}.`,
+  };
+}
+
+export function adminRemoveFromQueue(state, playerId) {
+  const player = playerById(state, playerId);
+  if (!player) throw new Error('Atleta não encontrado.');
+  const active = activeLocation(state, player.id);
+  if (!active) return { ok: true, message: `${player.name} não está em nenhuma fila.` };
+  if (active.type === 'jogando') throw new Error('Quem está jogando deve sair pelo resultado da partida.');
+
+  state.undoStack.push(snapshot(state));
+  state.undoStack = state.undoStack.slice(-20);
+  const table = tableById(state, active.tableId);
+  if (active.type === 'aguardando') {
+    table.queue = table.queue.filter((id) => id !== player.id);
+  } else {
+    if (table.leftPlayerId === player.id) table.leftPlayerId = null;
+    if (table.rightPlayerId === player.id) table.rightPlayerId = null;
+    table.leftSets = 0;
+    table.rightSets = 0;
+    table.bothLeaveAfterDecider = false;
+    fillTableFromQueue(table);
+  }
+  removeReturnMembership(state, player.id);
+  return { ok: true, message: `${player.name} retirado da ${table.name}.` };
+}
+
 export function undoLast(state) {
   const previous = state.undoStack.pop();
   if (!previous) throw new Error('Não há clique para desfazer.');
