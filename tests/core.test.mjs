@@ -13,6 +13,8 @@ import {
   joinQueue,
   leaveQueue,
   playerFromToken,
+  recordOwnSetWinner,
+  undoOwnLast,
   recordSetWinner,
   startMatch,
   tableByNumber,
@@ -192,6 +194,18 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   decideContinueQueue(state, 'p01');
   assert.deepEqual(tableByNumber(state, 1).queue, ['p05', 'p06', 'p01', 'p02']);
   declinePendingDecision(state, 'p01'); // já entrou na fila; sem decisão pendente
+}
+
+// Atleta marca a própria vitória pelo celular.
+{
+  const state = setupMatch(['p03']);
+  const result = recordOwnSetWinner(state, 'p02');
+  assert.equal(result.score, '0 a 1');
+  assert.equal(tableByNumber(state, 1).rightSets, 1);
+  assert.throws(() => recordOwnSetWinner(state, 'p03'));
+  assert.throws(() => undoOwnLast(state, 'p01'));
+  undoOwnLast(state, 'p02');
+  assert.equal(tableByNumber(state, 1).rightSets, 0);
 }
 
 console.log('Todos os testes da lógica principal passaram.');
