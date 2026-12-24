@@ -28,6 +28,17 @@ function setupMatch(queueIds = []) {
   return state;
 }
 
+// Com dois jogadores na mesa, a partida começa automaticamente.
+{
+  const state = createInitialState();
+  joinQueue(state, 'p01', 1);
+  assert.equal(tableByNumber(state, 1).status, 'aguardando');
+  joinQueue(state, 'p02', 1);
+  assert.equal(tableByNumber(state, 1).status, 'jogando');
+  assert.equal(activeLocation(state, 'p01').type, 'jogando');
+  assert.equal(activeLocation(state, 'p02').type, 'jogando');
+}
+
 // Base de teste com 20 atletas acessíveis por nome + PIN.
 assert.equal(DEMO_PLAYERS.length, 20);
 assert.equal(new Set(DEMO_PLAYERS.map(([, name]) => name)).size, 20);
@@ -69,7 +80,7 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   assert.equal(table.rightPlayerId, 'p03');
   assert.deepEqual(table.queue, ['p04']);
   assert.equal(activeLocation(state, 'p02').type, 'decidindo');
-  assert.equal(table.status, 'chamados');
+  assert.equal(table.status, 'jogando'); // próximo entra e a partida já recomeça
 }
 
 // 1 a 1 com fila grande: terceiro set, ambos saem, próximos entram.
