@@ -1,8 +1,10 @@
 import {
   activeLocation,
   addPlayer,
+  adminAddToQueue,
   adminAssignPlayers,
   adminDefineWinner,
+  adminRemoveFromQueue,
   createInitialState,
   identifyPlayer,
   joinQueue,
@@ -263,6 +265,24 @@ const service = {
       p_loser_sets: Number(loserSets),
     });
   },
+  async addToQueue(table, playerId) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = adminAddToQueue(state, table.id, playerId);
+      saveDemoState();
+      return result;
+    }
+    return rpc('admin_add_to_queue', { p_table_id: table.id, p_player_id: playerId });
+  },
+  async removeFromQueue(playerId) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = adminRemoveFromQueue(state, playerId);
+      saveDemoState();
+      return result;
+    }
+    return rpc('admin_remove_from_queue', { p_player_id: playerId });
+  },
 };
 
 function rememberedPlayer() {
@@ -468,6 +488,17 @@ function manualTableAdmin(table) {
         <select id="manual-right-${table.number}">${playerOptions(table.rightPlayerId)}</select>
       </label>
       <button class="btn orange" data-action="admin-assign" data-table="${table.id}">Colocar atletas na mesa</button>
+      <label>Colocar outra pessoa na fila
+        <select id="manual-queue-${table.number}">${playerOptions()}</select>
+      </label>
+      <button class="btn secondary" data-action="admin-add-queue" data-table="${table.id}">Adicionar à fila da ${escapeHtml(table.name)}</button>
+      <div>
+        <strong>Fila (${table.queue.length})</strong>
+        ${table.queue.length ? `<ol class="queue-list">${table.queue.map((id, index) => `
+          <li><b>${index + 1}º</b> ${escapeHtml(playerName(id))}
+            <button class="btn ghost" data-action="admin-remove-queue" data-player="${id}">Retirar</button>
+          </li>`).join('')}</ol>` : '<p class="empty">Ninguém aguardando.</p>'}
+      </div>
       <label>Placar ao definir o vencedor
         <select id="manual-score-${table.number}">
           <option value="0">2 a 0</option>
@@ -666,6 +697,11 @@ document.addEventListener('click', async (event) => {
     const leftPlayerId = document.querySelector(`#manual-left-${table.number}`)?.value;
     const rightPlayerId = document.querySelector(`#manual-right-${table.number}`)?.value;
     await runAction(() => service.assignPlayers(table, leftPlayerId, rightPlayerId));
+  } else if (action === 'admin-add-queue') {
+    const playerId = document.querySelector(`#manual-queue-${table.number}`)?.value;
+    await runAction(() => service.addToQueue(table, playerId));
+  } else if (action === 'admin-remove-queue') {
+    await runAction(() => service.removeFromQueue(button.dataset.player));
   } else if (action === 'admin-winner') {
     const loserSets = document.querySelector(`#manual-score-${table.number}`)?.value || '0';
     const winnerName = playerName(button.dataset.side === 'left' ? table.leftPlayerId : table.rightPlayerId);
