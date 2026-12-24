@@ -31,6 +31,8 @@ import {
   recordChampionshipGroupResult,
   recordChampionshipBracketResult,
   championshipStandings,
+  clearChampionshipGames,
+  restartChampionship,
 } from '../assets/core.js';
 
 function setupMatch(queueIds = []) {
@@ -337,6 +339,23 @@ assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
   recordChampionshipBracketResult(championship, 1, 1, 2, 0, []);
   assert.equal(championship.status, 'encerrado');
   assert.ok(championship.championName);
+}
+
+// Limpar jogos e reiniciar campeonato.
+{
+  const players = Array.from({ length: 8 }, (_, i) => ({ id: `a${i + 1}`, name: `Atleta ${i + 1}` }));
+  const championship = createChampionship(players, { name: 'Teste', setsToWin: 2 });
+  for (const match of championship.groupMatches) {
+    recordChampionshipGroupResult(championship, match.id, 2, 0, []);
+  }
+  clearChampionshipGames(championship);
+  assert.equal(championship.status, 'grupos');
+  assert.ok(championship.groupMatches.every((match) => !match.winnerId));
+  assert.ok(championship.bracket.rounds[0].matches.every((match) => !match.left.playerId));
+  const restarted = restartChampionship(championship);
+  assert.equal(restarted.name, 'Teste');
+  assert.equal(restarted.groups.length, 2);
+  assert.ok(restarted.groupMatches.every((match) => !match.winnerId));
 }
 
 console.log('Todos os testes da lógica principal passaram.');
