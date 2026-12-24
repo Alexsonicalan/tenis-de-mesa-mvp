@@ -39,6 +39,7 @@ const initialAuthParams = new URLSearchParams(
 let passwordSetupRequired = ['invite', 'recovery'].includes(initialAuthParams.get('type'))
   || initialAuthParams.has('access_token');
 const initialAuthError = initialAuthParams.get('error_description');
+let pendingAdminRoute = 'admin';
 
 const app = document.querySelector('#app');
 const toast = document.querySelector('#toast');
@@ -360,6 +361,50 @@ function hero(eyebrow, title, text) {
     <h1>${escapeHtml(title)}</h1>
     <p>${escapeHtml(text)}</p>
   </div></section>`;
+}
+
+function renderLogin() {
+  const destination = pendingAdminRoute === 'controle' ? 'o controle das partidas' : 'a administração das partidas';
+  app.innerHTML = `
+    ${hero('Área do administrador', 'Login admin', 'Entre para montar mesas, colocar atletas nas filas, iniciar partidas e definir vencedor e perdedor.')}
+    <section class="panel form-grid" style="max-width:560px;margin:0 auto">
+      ${!supabaseConfigured
+        ? `<p class="notice">Modo demonstração local: o login não é necessário neste navegador.</p>
+           <a class="btn orange" href="#/admin" style="text-decoration:none;text-align:center">Gerenciar partidas</a>`
+        : supabaseSession
+          ? `<p class="notice success">Conectado como ${escapeHtml(supabaseSession.user.email)}.</p>
+             <div class="actions">
+               <a class="btn orange" href="#/admin" style="text-decoration:none">Gerenciar partidas</a>
+               <a class="btn secondary" href="#/controle" style="text-decoration:none">Controle dos sets</a>
+               <button class="btn ghost" data-action="logout">Sair</button>
+             </div>`
+          : `<p class="muted">Faça login para acessar ${destination}.</p>
+             <form id="admin-login-form" class="form-grid">
+               <label>E-mail do administrador
+                 <input name="email" type="email" autocomplete="username" required placeholder="admin@exemplo.com">
+               </label>
+               <label>Senha
+                 <input name="password" type="password" autocomplete="current-password" required placeholder="Sua senha">
+               </label>
+               <button class="btn orange" type="submit">Entrar e gerenciar partidas</button>
+               <button class="btn ghost" type="button" data-action="forgot-password">Esqueci minha senha</button>
+             </form>
+             <p class="muted">Atletas não usam esta tela: eles entram na fila pelo QR Code com nome e código pessoal.</p>`}
+    </section>`;
+
+  document.querySelector('#admin-login-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    await runAction(async () => {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: String(data.get('email') || '').trim(),
+        password: String(data.get('password') || ''),
+      });
+      if (error) throw error;
+      location.hash = `#/${pendingAdminRoute}`;
+      return { message: 'Login administrativo realizado.' };
+    });
+  });
 }
 
 function renderPasswordSetup() {
@@ -708,7 +753,11 @@ function render() {
   document.querySelectorAll('[data-route]').forEach((link) => {
     link.classList.toggle('active', link.dataset.route === path);
   });
-  if (path === 'controle') renderControl();
+  if (path === 'login') renderLogin();
+  else if ((path === 'controle' || path === 'admin') && supabaseConfigured && !supabaseSession) {
+    pendingAdminRoute = path;
+    renderLogin();
+  } else if (path === 'controle') renderControl();
   else if (path === 'fila') renderQueue(params);
   else if (path === 'admin') renderAdmin();
   else renderTv();
@@ -772,8 +821,19 @@ document.addEventListener('click', async (event) => {
   } else if (action === 'copy-link') {
     await navigator.clipboard.writeText(button.dataset.link);
     showToast('Link da mesa copiado.');
+  } else if (action === 'forgot-password') {
+    const email = document.querySelector('#admin-login-form input[name="email"]')?.value?.trim();
+    await runAction(async () => {
+      if (!email) throw new Error('Informe seu e-mail primeiro.');
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${location.origin}${location.pathname}`,
+      });
+      if (error) throw error;
+      return { message: 'Enviamos um link para redefinir a senha.' };
+    });
   } else if (action === 'logout') {
     await supabase.auth.signOut();
+    location.hash = '#/login';
     render();
   }
 });
