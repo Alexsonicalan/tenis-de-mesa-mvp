@@ -1235,8 +1235,39 @@ async function runAction(action) {
   }
 }
 
+// A tela atualiza sozinha (tempo real). Sem isto, o que o admin está
+// digitando/escolhendo — por exemplo os cabeças de chave — apaga no meio.
+function snapshotForm() {
+  const values = new Map();
+  document.querySelectorAll('input[id], select[id], textarea[id]').forEach((field) => {
+    if (field.type === 'password') return;
+    values.set(field.id, field.type === 'checkbox' || field.type === 'radio'
+      ? field.checked : field.value);
+  });
+  document.querySelectorAll('input[type="radio"][name]:checked').forEach((field) => {
+    values.set(`radio:${field.name}`, field.value);
+  });
+  return values;
+}
+
+function restoreForm(values) {
+  values.forEach((value, key) => {
+    if (key.startsWith('radio:')) {
+      const field = document.querySelector(
+        `input[type="radio"][name="${key.slice(6)}"][value="${value}"]`);
+      if (field) field.checked = true;
+      return;
+    }
+    const field = document.getElementById(key);
+    if (!field || field.type === 'password') return;
+    if (field.type === 'checkbox' || field.type === 'radio') field.checked = value;
+    else if (field.value !== value) field.value = value;
+  });
+}
+
 function render() {
   if (!state) return;
+  const formValues = snapshotForm();
   if (passwordSetupRequired) {
     renderPasswordSetup();
     return;
@@ -1268,6 +1299,7 @@ function render() {
   else if (path === 'campeonato') renderChampionship();
   else if (path === 'admin') renderAdmin();
   else renderTv();
+  restoreForm(formValues);
 }
 
 document.addEventListener('click', async (event) => {
