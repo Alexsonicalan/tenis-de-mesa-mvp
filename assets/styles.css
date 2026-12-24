@@ -258,3 +258,41 @@ footer { padding: 1rem clamp(1rem, 3vw, 2rem); color: var(--muted); font-size: .
 .set-chip strong { font-size: 1.25rem; }
 .set-chip.current { background: rgba(255,148,31,.2); border: 2px solid var(--orange); }
 .set-chip.current strong { color: #ffe1bd; }
+
+
+/* Tablet do árbitro: placar gigante, legível de longe */
+.tablet-board {
+  padding: 1.2rem; border-radius: 28px;
+  background: linear-gradient(160deg, rgba(8,42,96,.96), rgba(4,26,66,.98));
+  border: 2px solid var(--line); box-shadow: var(--shadow);
+}
+.tablet-board:fullscreen { display: flex; flex-direction: column; justify-content: center; border-radius: 0; }
+.tablet-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; font-weight: 900; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.tablet-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.tablet-side {
+  display: grid; justify-items: center; gap: .4rem;
+  padding: 1.4rem 1rem; border-radius: 24px; cursor: pointer;
+  color: var(--ink); border: 3px solid var(--line);
+  background: rgba(255,255,255,.05);
+  font: inherit; text-align: center;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.tablet-side.left { background: linear-gradient(180deg, rgba(22,115,230,.35), rgba(11,85,183,.18)); }
+.tablet-side.right { background: linear-gradient(180deg, rgba(223,51,71,.32), rgba(223,51,71,.14)); }
+.tablet-side:active { transform: scale(.985); border-color: var(--orange); }
+.tablet-side:disabled { opacity: .75; cursor: default; }
+.tablet-name { font-size: clamp(1.4rem, 4vw, 2.6rem); font-weight: 900; line-height: 1.1; overflow-wrap: anywhere; }
+.serve-ball { display: inline-block; width: .85em; height: .85em; border-radius: 50%; background: radial-gradient(circle at 32% 28%, #fff3d6, var(--orange) 60%, #d96d00); border: 2px solid #fff; vertical-align: baseline; }
+.tablet-points {
+  font-size: clamp(7rem, 22vw, 15rem); font-weight: 900; line-height: .95;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 6px 30px rgba(0,0,0,.45);
+}
+.tablet-sets { font-size: clamp(1.2rem, 3vw, 2rem); font-weight: 800; color: var(--muted); }
+.tablet-sets strong { color: var(--orange); font-size: 1.5em; }
+.tablet-tap { color: var(--muted); font-weight: 700; font-size: .9rem; text-transform: uppercase; letter-spacing: .08em; }
+@media (max-width: 640px) {
+  .tablet-sides { grid-template-columns: 1fr; }
+  .tablet-points { font-size: clamp(6rem, 34vw, 10rem); }
+}
