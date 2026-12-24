@@ -55,6 +55,7 @@ let pendingDanger = null;
 let championshipPlayers = null;
 let seedPicker = null;
 let refereeMatch = null;
+let tabletSwapped = false;
 let supabase = null;
 let supabaseSession = null;
 let selectedQueueTable = null;
@@ -1233,6 +1234,85 @@ function renderArbitration() {
     </section>`).join('') : ''}`;
 }
 
+function renderTablet() {
+  const championships = state.championships || [];
+  const selected = championships.find((item) => item.id === selectedChampionshipId)
+    || championships[0];
+  if (!selected) {
+    app.innerHTML = `
+      ${hero('Tablet do árbitro', 'Nenhum campeonato montado', 'Monte e salve um campeonato na aba Campeonato. Depois escolha o jogo aqui e marque os pontos no tablet.')}
+      <section class="panel"><p class="empty">Nenhum campeonato salvo ainda.</p></section>`;
+    return;
+  }
+  const pending = [
+    ...selected.groupMatches.filter((match) => !match.winnerId)
+      .map((match) => ({ kind: 'group', matchId: match.id, roundIndex: 0,
+        label: `${match.group}: ${match.leftName} × ${match.rightName}` })),
+    ...(selected.bracket?.rounds || []).flatMap((round, roundIndex) =>
+      round.matches.filter((match) => !match.winnerId && match.left.playerId && match.right.playerId)
+        .map((match) => ({ kind: 'bracket', matchId: String(match.match), roundIndex,
+          label: `${round.phase} — Jogo ${match.match}: ${match.left.label} × ${match.right.label}` }))),
+  ];
+  const current = refereeMatch?.championshipId === selected.id
+    ? (refereeMatch.kind === 'group'
+      ? selected.groupMatches.find((match) => match.id === refereeMatch.matchId)
+      : selected.bracket?.rounds[refereeMatch.roundIndex]?.matches
+        .find((match) => match.match === Number(refereeMatch.matchId)))
+    : null;
+  const picker = `
+    <section class="panel" style="margin-bottom:1rem">
+      <h2>Escolha o jogo</h2>
+      ${championships.length > 1 ? `<div class="actions" style="margin-bottom:.6rem">${championships.map((item) => `
+        <button class="btn ${item.id === selected.id ? 'orange' : 'ghost'}" data-action="championship-select" data-id="${item.id}">${escapeHtml(item.name)}</button>`).join('')}</div>` : ''}
+      ${pending.length ? `<div class="actions">${pending.map((item) => `
+        <button class="btn ${current && refereeMatch.kind === item.kind && String(refereeMatch.matchId) === String(item.matchId) ? 'orange' : 'secondary'}"
+          data-action="championship-referee" data-kind="${item.kind}" data-match="${item.matchId}" data-round="${item.roundIndex}">${escapeHtml(item.label)}</button>`).join('')}
+      </div>` : '<p class="empty">Nenhum jogo pendente neste campeonato.</p>'}
+    </section>`;
+  if (!current) {
+    app.innerHTML = `
+      ${hero('Tablet do árbitro', selected.name, 'Escolha o jogo abaixo. O placar abre grande, para atletas e público verem de longe, como o marcador que o árbitro levanta.')}
+      ${picker}`;
+    return;
+  }
+  const sides = [
+    { side: 'left', name: refereeMatch.kind === 'group' ? current.leftName : current.left.label,
+      sets: current.leftSets || 0, points: current.currentLeftPoints || 0 },
+    { side: 'right', name: refereeMatch.kind === 'group' ? current.rightName : current.right.label,
+      sets: current.rightSets || 0, points: current.currentRightPoints || 0 },
+  ];
+  const ordered = tabletSwapped ? [sides[1], sides[0]] : sides;
+  const totalPoints = (current.currentLeftPoints || 0) + (current.currentRightPoints || 0);
+  const serverSide = Math.floor(totalPoints / 2) % 2 === 0 ? 'left' : 'right';
+  app.innerHTML = `
+    ${hero('Tablet do árbitro', selected.name, 'Toque no lado do atleta que fez o ponto. O placar atualiza na TV Campeonato na hora.')}
+    ${picker}
+    <section class="tablet-board" id="tablet-board">
+      <div class="tablet-head">
+        <span>${refereeMatch.kind === 'group' ? escapeHtml(current.group) : 'Eliminatória'} · Melhor de ${selected.setsToWin * 2 - 1} sets</span>
+        <span class="live-badge">${current.winnerId ? 'ENCERRADO' : 'AO VIVO'}</span>
+      </div>
+      <div class="tablet-sides">
+        ${ordered.map((item) => `
+        <button class="tablet-side ${item.side}" data-action="championship-point" data-side="${item.side}" ${current.winnerId ? 'disabled' : ''}>
+          <span class="tablet-name">${escapeHtml(item.name)} ${!current.winnerId && serverSide === item.side ? '<span class="serve-ball" title="Saque"></span>' : ''}</span>
+          <span class="tablet-points">${item.points}</span>
+          <span class="tablet-sets">Sets <strong>${item.sets}</strong></span>
+          <span class="tablet-tap">Toque para ponto</span>
+        </button>`).join('')}
+      </div>
+      ${(current.setScores || []).length ? `<div class="set-chips" style="justify-content:center">${current.setScores.map((set, index) => `
+        <span class="set-chip"><small>Set ${index + 1}</small><strong>${set.left} × ${set.right}</strong></span>`).join('')}
+      </div>` : ''}
+      <div class="actions" style="justify-content:center;margin-top:1rem">
+        <button class="btn ghost" data-action="championship-undo-point" data-side="left">Desfazer ponto ${escapeHtml(sides[0].name)}</button>
+        <button class="btn ghost" data-action="championship-undo-point" data-side="right">Desfazer ponto ${escapeHtml(sides[1].name)}</button>
+        <button class="btn secondary" data-action="tablet-swap">Trocar lados</button>
+        <button class="btn orange" data-action="tablet-fullscreen">Tela cheia</button>
+      </div>
+    </section>`;
+}
+
 function renderChampionship() {
   app.innerHTML = `
     ${hero('Campeonatos', 'Grupos, chaves e resultados', 'Crie e salve campeonatos pelas regras da CBTM, lance os resultados e acompanhe classificação e chave até o campeão. Os jogos normais do rodízio ficam nas abas TV, Controle, Fila e Administração.')}
@@ -1418,28 +1498,29 @@ function render() {
   const { path, params } = route();
   document.querySelectorAll('[data-route]').forEach((link) => {
     link.classList.toggle('active', link.dataset.route === path);
-    if (['admin', 'campeonato', 'arbitragem'].includes(link.dataset.route)) {
+    if (['admin', 'campeonato', 'arbitragem', 'tablet'].includes(link.dataset.route)) {
       link.hidden = supabaseConfigured && !state.viewerIsAdmin;
     }
   });
   const remembered = rememberedPlayer();
   const pending = remembered ? pendingDecisionFor(state, remembered.id) : null;
-  if (pending && !['admin', 'campeonato', 'arbitragem', 'tv-campeonato', 'controle', 'login'].includes(path)) {
+  if (pending && !['admin', 'campeonato', 'arbitragem', 'tablet', 'tv-campeonato', 'controle', 'login'].includes(path)) {
     renderDecisionPrompt(remembered, pending);
     return;
   }
   if (!pending) showOtherTables = false;
-  if (remembered && !pending && !['admin', 'campeonato', 'arbitragem', 'tv-campeonato', 'controle', 'login'].includes(path)) {
+  if (remembered && !pending && !['admin', 'campeonato', 'arbitragem', 'tablet', 'tv-campeonato', 'controle', 'login'].includes(path)) {
     if (renderOwnMatch(remembered)) return;
   }
   confirmOwnWin = false;
   if (path === 'login') renderLogin();
-  else if ((path === 'controle' || path === 'admin' || path === 'campeonato' || path === 'arbitragem') && supabaseConfigured && !state.viewerIsAdmin) {
+  else if ((path === 'controle' || path === 'admin' || path === 'campeonato' || path === 'arbitragem' || path === 'tablet') && supabaseConfigured && !state.viewerIsAdmin) {
     pendingAdminRoute = path;
     renderLogin();
   } else if (path === 'controle') renderControl();
   else if (path === 'fila') renderQueue(params);
   else if (path === 'tv-campeonato') renderTvChampionship();
+  else if (path === 'tablet') renderTablet();
   else if (path === 'arbitragem') renderArbitration();
   else if (path === 'campeonato') renderChampionship();
   else if (path === 'admin') renderAdmin();
@@ -1625,6 +1706,11 @@ document.addEventListener('click', async (event) => {
     }
     selectedChampionshipId = championship.id;
     await runAction(() => service.saveChampionship(championship));
+  } else if (action === 'tablet-swap') {
+    tabletSwapped = !tabletSwapped;
+    render();
+  } else if (action === 'tablet-fullscreen') {
+    document.querySelector('#tablet-board')?.requestFullscreen?.().catch(() => {});
   } else if (action === 'dashboard-filter') {
     dashboardFilter = button.dataset.filter;
     render();
