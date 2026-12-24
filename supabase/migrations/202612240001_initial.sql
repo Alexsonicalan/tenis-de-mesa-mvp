@@ -220,19 +220,39 @@ as $$
 declare
   v_table public.game_tables%rowtype;
   v_occupied integer;
+  v_match_id uuid;
 begin
   select * into v_table from public.game_tables where id = p_table_id for update;
+  if not found then return; end if;
   v_occupied := (v_table.left_player_id is not null)::integer
               + (v_table.right_player_id is not null)::integer;
-  update public.game_tables
-     set status = case
-       when v_occupied = 2 and v_table.status = 'jogando' then 'jogando'
-       when v_occupied = 2 then 'chamados'
-       when v_occupied = 1 then 'aguardando'
-       else 'livre'
-     end,
-     updated_at = now()
-   where id = p_table_id;
+
+  if v_occupied = 2 then
+    v_match_id := v_table.current_match_id;
+    if v_match_id is null then
+      insert into public.matches(club_id, table_id, left_player_id, right_player_id, status)
+      values (v_table.club_id, p_table_id, v_table.left_player_id, v_table.right_player_id, 'jogando')
+      returning id into v_match_id;
+    else
+      update public.matches set status = 'jogando'
+       where id = v_match_id and status <> 'finished';
+    end if;
+    update public.player_active_states
+       set state = 'jogando', table_id = p_table_id, queue_entry_id = null, updated_at = now()
+     where player_id in (v_table.left_player_id, v_table.right_player_id);
+    update public.game_tables
+       set status = 'jogando',
+           current_match_id = v_match_id,
+           last_message = case when v_table.status = 'jogando' and v_table.current_match_id is not null
+             then last_message else 'Partida iniciada automaticamente' end,
+           updated_at = now()
+     where id = p_table_id;
+  else
+    update public.game_tables
+       set status = case when v_occupied = 1 then 'aguardando' else 'livre' end,
+           updated_at = now()
+     where id = p_table_id;
+  end if;
 end;
 $$;
 
@@ -1074,13 +1094,16 @@ begin
         state = excluded.state,
         updated_at = now();
 
+  perform public.refresh_table_status(p_table_id);
+
   insert into public.match_events(club_id, table_id, player_id, event_type, payload)
   values (v_table.club_id, p_table_id, p_left_player_id, 'admin_assign_players',
           jsonb_build_object('leftPlayerId', p_left_player_id, 'rightPlayerId', p_right_player_id));
 
   return jsonb_build_object(
     'ok', true,
-    'message', v_left.name || ' e ' || v_right.name || ' colocados na ' || v_table.name || '.'
+    'message', v_left.name || ' e ' || v_right.name || ' colocados na ' || v_table.name ||
+               ' e a partida foi iniciada automaticamente.'
   );
 end;
 $$;
@@ -1240,7 +1263,7 @@ begin
        set left_player_id = case when left_player_id is null then p_player_id else left_player_id end,
            right_player_id = case when left_player_id is not null and right_player_id is null then p_player_id else right_player_id end,
            last_message = case when left_player_id is not null
-             then 'Jogadores chamados para a mesa' else 'Aguardando adversário' end,
+             then 'Partida iniciada automaticamente' else 'Aguardando adversário' end,
            updated_at = now()
      where id = p_table_id;
     insert into public.player_active_states(club_id, player_id, table_id, state)
@@ -1371,7 +1394,7 @@ begin
        set left_player_id = case when left_player_id is null then v_player_id else left_player_id end,
            right_player_id = case when left_player_id is not null and right_player_id is null then v_player_id else right_player_id end,
            last_message = case when left_player_id is not null
-             then 'Jogadores chamados para a mesa' else 'Aguardando adversário' end,
+             then 'Partida iniciada automaticamente' else 'Aguardando adversário' end,
            updated_at = now()
      where id = v_table.id;
     insert into public.player_active_states(player_id, club_id, state, table_id)
