@@ -14,6 +14,7 @@ import {
   pendingDecisionFor,
   playerById,
   playerFromToken,
+  recordOwnSetWinner,
   recordSetWinner,
   resetDemo,
   resetTable,
@@ -22,6 +23,7 @@ import {
   tableById,
   tableByNumber,
   undoLast,
+  undoOwnLast,
 } from './core.js';
 
 const config = window.APP_CONFIG || {};
@@ -44,6 +46,7 @@ let passwordSetupRequired = ['invite', 'recovery'].includes(initialAuthParams.ge
 const initialAuthError = initialAuthParams.get('error_description');
 let pendingAdminRoute = 'admin';
 let showOtherTables = false;
+let confirmOwnWin = false;
 
 const app = document.querySelector('#app');
 const toast = document.querySelector('#toast');
@@ -210,6 +213,33 @@ const service = {
       return result;
     }
     return rpc('decline_pending_decision', { p_token: token });
+  },
+  async ownWin() {
+    const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (!token) throw new Error('Identifique-se primeiro.');
+    if (!supabaseConfigured) {
+      const player = playerFromToken(state, token);
+      if (!player) throw new Error('Este celular não está mais vinculado.');
+      const result = recordOwnSetWinner(state, player.id);
+      saveDemoState();
+      return result;
+    }
+    return rpc('record_own_set_winner', {
+      p_token: token,
+      p_event_key: crypto.randomUUID(),
+    });
+  },
+  async undoOwn() {
+    const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (!token) throw new Error('Identifique-se primeiro.');
+    if (!supabaseConfigured) {
+      const player = playerFromToken(state, token);
+      if (!player) throw new Error('Este celular não está mais vinculado.');
+      const result = undoOwnLast(state, player.id);
+      saveDemoState();
+      return result;
+    }
+    return rpc('undo_own_last_record', { p_token: token });
   },
   async start(table) {
     requireSupabaseLogin();
@@ -494,6 +524,14 @@ function otherTableOption(table) {
     </article>`;
 }
 
+function ownUndoButton(player) {
+  const event = state.lastSetEvent;
+  if (!event || event.playerId !== player.id) return '';
+  if (Date.now() - new Date(event.createdAt).getTime() > 2 * 60 * 1000) return '';
+  return `<button class="btn ghost" data-action="own-undo">Desfazer clique sem querer</button>
+          <p class="muted">Disponível por 2 minutos após marcar a vitória.</p>`;
+}
+
 function renderDecisionPrompt(player, pending) {
   const originTable = tableById(state, pending.tableId);
   const winnerName = playerName(pending.winnerId);
@@ -509,6 +547,7 @@ function renderDecisionPrompt(player, pending) {
       <section class="tables-grid">${others.map(otherTableOption).join('')}</section>
       <div class="actions" style="margin-top:1rem">
         <button class="btn secondary" data-action="decision-back">Voltar</button>
+        ${ownUndoButton(player)}
         <button class="btn ghost" data-action="decision-decline">Não voltar agora</button>
       </div>`;
     return;
@@ -523,8 +562,38 @@ function renderDecisionPrompt(player, pending) {
         Continuar na ${escapeHtml(originTable?.name || `Mesa ${pending.tableNumber}`)}
       </button>
       <button class="btn secondary" data-action="decision-change">Mudar de mesa</button>
-      <button class="btn ghost" data-action="decision-decline">Não voltar agora</button>
+      ${ownUndoButton(player)}
+        <button class="btn ghost" data-action="decision-decline">Não voltar agora</button>
     </section>`;
+}
+
+function renderOwnMatch(player) {
+  const table = state.tables.find(
+    (item) => item.leftPlayerId === player.id || item.rightPlayerId === player.id,
+  );
+  if (!table || table.status !== 'jogando') return false;
+  const opponentId = table.leftPlayerId === player.id ? table.rightPlayerId : table.leftPlayerId;
+  const mySets = table.leftPlayerId === player.id ? table.leftSets : table.rightSets;
+  const opponentSets = table.leftPlayerId === player.id ? table.rightSets : table.leftSets;
+  app.innerHTML = `
+    ${hero(table.name, `Sua partida, ${player.name}`, 'Esta tela aparece somente no seu celular, porque ele está vinculado ao seu nome.')}
+    <section class="panel form-grid" style="max-width:640px;margin:0 auto;text-align:center">
+      <p class="muted">Você está jogando contra</p>
+      <h2>${escapeHtml(playerName(opponentId))}</h2>
+      <p style="font-size:2.2rem;font-weight:800;margin:.2rem 0">${mySets} × ${opponentSets}</p>
+      <p class="muted">Sets: você × adversário</p>
+      ${confirmOwnWin
+        ? `<p class="notice">Confirmar que você venceu este set?</p>
+           <button class="btn orange" data-action="own-win-confirm">Sim, venci este set</button>
+           <button class="btn ghost" data-action="own-win-cancel">Cancelar</button>`
+        : `<button class="btn orange" data-action="own-win" style="font-size:1.25rem;padding:1.1rem">
+             Venci este set
+           </button>
+           <p class="muted">Ao terminar o set, toque no botão para validar sua vitória. É a mesma ação que depois será feita no botão físico do ESP32.</p>`}
+      <p class="muted">Fila da mesa: ${table.queue.length ? table.queue.map((id) => escapeHtml(playerName(id))).join(', ') : 'ninguém aguardando'}</p>
+      ${ownUndoButton(player)}
+    </section>`;
+  return true;
 }
 
 function renderTv() {
@@ -847,6 +916,10 @@ function render() {
     return;
   }
   if (!pending) showOtherTables = false;
+  if (remembered && !pending && !['admin', 'controle', 'login'].includes(path)) {
+    if (renderOwnMatch(remembered)) return;
+  }
+  confirmOwnWin = false;
   if (path === 'login') renderLogin();
   else if ((path === 'controle' || path === 'admin') && supabaseConfigured && !state.viewerIsAdmin) {
     pendingAdminRoute = path;
@@ -872,6 +945,18 @@ document.addEventListener('click', async (event) => {
     await runAction(() => service.join(currentTable, button.dataset.transfer === 'true'));
   } else if (action === 'leave') {
     await runAction(() => service.leave());
+  } else if (action === 'own-win') {
+    confirmOwnWin = true;
+    render();
+  } else if (action === 'own-win-cancel') {
+    confirmOwnWin = false;
+    render();
+  } else if (action === 'own-win-confirm') {
+    confirmOwnWin = false;
+    await runAction(() => service.ownWin());
+  } else if (action === 'own-undo') {
+    confirmOwnWin = false;
+    await runAction(() => service.undoOwn());
   } else if (action === 'decision-continue') {
     showOtherTables = false;
     await runAction(() => service.decideContinue());
