@@ -156,3 +156,5 @@ end;
 $$;
 
 grant execute on function public.admin_save_championship(text, jsonb) to authenticated;
+
+notify pgrst, 'reload schema';
