@@ -57,6 +57,14 @@ Jogadores/PINs da demonstração:
 | João Pedro | 1010 |
 | Larissa | 1112 |
 | Miguel | 1212 |
+| Natália | 1313 |
+| Otávio | 1414 |
+| Paula | 1515 |
+| Rafael | 1616 |
+| Sofia | 1717 |
+| Thiago | 1818 |
+| Valentina | 1919 |
+| William | 2020 |
 
 ## Rodar os testes
 
