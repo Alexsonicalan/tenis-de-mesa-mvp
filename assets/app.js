@@ -8,7 +8,11 @@ import {
   adminSetSetsToWin,
   adminSetTableModule,
   computeStats,
+  championshipStandings,
+  createChampionship,
   generateChampionship,
+  recordChampionshipBracketResult,
+  recordChampionshipGroupResult,
   createInitialState,
   decideContinueQueue,
   declinePendingDecision,
@@ -40,6 +44,7 @@ const DEVICE_TOKEN_KEY = 'tenis-de-mesa-device-token-v1';
 let state = null;
 let dashboardFilter = 'todos';
 let championshipPreview = null;
+let selectedChampionshipId = null;
 let supabase = null;
 let supabaseSession = null;
 let selectedQueueTable = null;
@@ -351,6 +356,21 @@ const service = {
     return rpc('admin_set_sets_to_win', {
       p_table_id: table.id,
       p_sets_to_win: Number(setsToWin),
+    });
+  },
+  async saveChampionship(championship) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      state.championships ||= [];
+      const index = state.championships.findIndex((item) => item.id === championship.id);
+      if (index >= 0) state.championships[index] = championship;
+      else state.championships.unshift(championship);
+      saveDemoState();
+      return { ok: true, message: 'Campeonato salvo.' };
+    }
+    return rpc('admin_save_championship', {
+      p_club_slug: config.clubSlug || 'demo',
+      p_championship: championship,
     });
   },
   async setTableModule(table, module) {
@@ -906,6 +926,57 @@ function dashboardHtml(history) {
     </section>`;
 }
 
+function parseSetScores(text) {
+  if (!text?.trim()) return [];
+  return text.split(',').map((part) => {
+    const found = /(\d+)\s*[x×a]\s*(\d+)/.exec(part.trim());
+    if (!found) throw new Error('Pontos dos sets no formato 11x9, 9x11, 12x10.');
+    return { left: Number(found[1]), right: Number(found[2]) };
+  });
+}
+
+function matchResultInputs(prefix, match) {
+  const done = Boolean(match.winnerId);
+  return `<span class="actions" style="display:inline-flex;gap:.35rem;align-items:center">
+    <input id="${prefix}-left" type="number" min="0" max="9" value="${match.leftSets ?? ''}" style="width:3.6rem" aria-label="Sets da esquerda">
+    <span>×</span>
+    <input id="${prefix}-right" type="number" min="0" max="9" value="${match.rightSets ?? ''}" style="width:3.6rem" aria-label="Sets da direita">
+    <input id="${prefix}-points" type="text" placeholder="11x9, 12x10" value="${(match.setScores || []).map((set) => `${set.left}x${set.right}`).join(', ')}" style="width:9rem" aria-label="Pontos dos sets">
+    <button class="btn ${done ? 'ghost' : 'secondary'}" data-action="${prefix.startsWith('group') ? 'championship-group-result' : 'championship-bracket-result'}" data-match="${match.id || match.match}" data-round="${match.roundIndex ?? ''}">${done ? 'Corrigir' : 'Salvar resultado'}</button>
+  </span>`;
+}
+
+function savedChampionshipsHtml() {
+  const championships = state.championships || [];
+  if (!championships.length) return '<p class="muted">Nenhum campeonato salvo ainda.</p>';
+  const selected = championships.find((item) => item.id === selectedChampionshipId) || championships[0];
+  const standings = championshipStandings(selected);
+  return `
+    <h3>Campeonatos salvos</h3>
+    <div class="actions">${championships.map((item) => `
+      <button class="btn ${item.id === selected.id ? 'orange' : 'ghost'}" data-action="championship-select" data-id="${item.id}">${escapeHtml(item.name)}</button>`).join('')}
+    </div>
+    <p class="notice">${escapeHtml(selected.name)} — ${selected.plan.athleteCount} atletas · melhor de ${selected.setsToWin * 2 - 1} sets · ${selected.status === 'encerrado' ? `campeão: ${escapeHtml(selected.championName || '')}` : selected.status === 'eliminatoria' ? 'fase eliminatória' : 'fase de grupos'}</p>
+    ${standings.map((item) => `
+      <h4>Classificação — ${escapeHtml(item.group)}</h4>
+      <div class="table-scroll"><table class="stats-table">
+        <thead><tr><th>#</th><th>Atleta</th><th>Pontos</th><th>V</th><th>D</th><th>Sets</th><th>Pontos nos sets</th></tr></thead>
+        <tbody>${item.rows.map((row) => `<tr><td>${row.position}</td><td><strong>${escapeHtml(row.name)}</strong></td><td>${row.points}</td><td>${row.wins}</td><td>${row.losses}</td><td>${row.setsWon}×${row.setsLost}</td><td>${row.pointsWon}×${row.pointsLost}</td></tr>`).join('')}</tbody>
+      </table></div>`).join('')}
+    ${selected.groupMatches.length ? `<h4>Jogos dos grupos</h4>
+    <ul class="history">${selected.groupMatches.map((match) => `
+      <li><strong>${escapeHtml(match.group)}:</strong> ${escapeHtml(match.leftName)} × ${escapeHtml(match.rightName)}
+      ${matchResultInputs(`group-${match.id}`, match)}</li>`).join('')}</ul>` : ''}
+    ${selected.bracket ? selected.bracket.rounds.map((round, roundIndex) => `
+      <h4>${escapeHtml(round.phase)}</h4>
+      <ul class="history">${round.matches.map((match) => `
+        <li>Jogo ${match.match}: ${escapeHtml(match.left.label)} × ${escapeHtml(match.right.label)}
+        ${match.left.playerId && match.right.playerId
+          ? matchResultInputs(`bracket-${roundIndex}-${match.match}`, { ...match, roundIndex })
+          : match.winnerLabel ? `— ${escapeHtml(match.winnerLabel)} avançou` : '— aguardando classificados'}</li>`).join('')}</ul>`).join('') : ''}
+  `;
+}
+
 function championshipHtml() {
   const preview = championshipPreview;
   return `
@@ -918,6 +989,20 @@ function championshipHtml() {
         </label>
         <button class="btn orange" data-action="championship-generate">Gerar grupos e chaves</button>
       </div>
+      <div class="actions" style="margin-top:.6rem">
+        <label>Nome do campeonato
+          <input id="championship-name" type="text" placeholder="Ex.: Campeonato interno Sub-13" style="min-width:16rem">
+        </label>
+        <label>Formato
+          <select id="championship-sets">
+            <option value="2">Melhor de 3 sets</option>
+            <option value="3" selected>Melhor de 5 sets</option>
+            <option value="4">Melhor de 7 sets</option>
+          </select>
+        </label>
+        <button class="btn orange" data-action="championship-save">Salvar campeonato</button>
+      </div>
+      ${savedChampionshipsHtml()}
       <p class="muted">Os atletas cadastrados entram na ordem da lista (1º = mais forte/cabeça de chave). Se o número for maior que os cadastrados, os lugares restantes aparecem como “Atleta N” para você completar depois.</p>
       ${preview ? `
         <p class="notice">${escapeHtml(preview.plan.message)}</p>
@@ -1186,6 +1271,41 @@ document.addEventListener('click', async (event) => {
     }
     championshipPreview = generateChampionship(players);
     render();
+  } else if (action === 'championship-save') {
+    const count = Number(document.querySelector('#championship-count')?.value || 0);
+    const players = state.players.slice(0, count);
+    while (players.length < count) {
+      players.push({ id: `atleta-${players.length + 1}`, name: `Atleta ${players.length + 1}` });
+    }
+    const championship = createChampionship(players, {
+      name: document.querySelector('#championship-name')?.value.trim() || 'Campeonato',
+      setsToWin: Number(document.querySelector('#championship-sets')?.value || 3),
+      id: globalThis.crypto?.randomUUID?.() || `camp-${Date.now()}`,
+    });
+    selectedChampionshipId = championship.id;
+    await runAction(() => service.saveChampionship(championship));
+  } else if (action === 'championship-select') {
+    selectedChampionshipId = button.dataset.id;
+    render();
+  } else if (action === 'championship-group-result' || action === 'championship-bracket-result') {
+    const championships = state.championships || [];
+    const championship = structuredClone(
+      championships.find((item) => item.id === selectedChampionshipId) || championships[0]);
+    const prefix = action === 'championship-group-result'
+      ? `group-${button.dataset.match}`
+      : `bracket-${button.dataset.round}-${button.dataset.match}`;
+    const leftSets = Number(document.querySelector(`#${prefix}-left`)?.value);
+    const rightSets = Number(document.querySelector(`#${prefix}-right`)?.value);
+    const setScores = parseSetScores(document.querySelector(`#${prefix}-points`)?.value);
+    if (action === 'championship-group-result') {
+      recordChampionshipGroupResult(championship, button.dataset.match, leftSets, rightSets, setScores);
+    } else {
+      recordChampionshipBracketResult(
+        championship, Number(button.dataset.round), Number(button.dataset.match),
+        leftSets, rightSets, setScores);
+    }
+    selectedChampionshipId = championship.id;
+    await runAction(() => service.saveChampionship(championship));
   } else if (action === 'dashboard-filter') {
     dashboardFilter = button.dataset.filter;
     render();
