@@ -1,0 +1,28 @@
+name: Movimentação anti-pausa do Supabase
+
+on:
+  schedule:
+    - cron: "23 12 */2 * *"
+  workflow_dispatch:
+
+jobs:
+  movimentar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ler estado público das mesas
+        run: |
+          set -euo pipefail
+          CONFIG="$(curl --fail --silent --show-error --max-time 30 https://alexsonicalan.github.io/tenis-de-mesa-mvp/assets/config.js)"
+          KEY="$(printf '%s' "$CONFIG" | sed -n "s/.*supabaseAnonKey:[[:space:]]*'\([^']*\)'.*/\1/p" | head -n 1)"
+          URL="$(printf '%s' "$CONFIG" | sed -n "s/.*supabaseUrl:[[:space:]]*'\([^']*\)'.*/\1/p" | head -n 1)"
+          test -n "$KEY"
+          test -n "$URL"
+          HTTP="$(curl --silent --show-error --max-time 30 -o /tmp/resposta.json -w '%{http_code}' \
+            -X POST "$URL/rest/v1/rpc/get_public_state" \
+            -H "apikey: $KEY" \
+            -H "Authorization: Bearer $KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"p_club_slug":"demo"}')"
+          echo "HTTP $HTTP"
+          test "$HTTP" = "200"
+          echo "Movimentação feita: Supabase respondeu e segue ativo."
