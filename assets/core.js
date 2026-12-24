@@ -51,6 +51,7 @@ export function createInitialState() {
     devices: {},
     returnGroups: [],
     pendingDecisions: [],
+    lastSetEvent: null,
     history: [],
     undoStack: [],
   };
@@ -59,6 +60,7 @@ export function createInitialState() {
 export function syncDemoPlayers(state) {
   state.returnGroups ||= [];
   state.pendingDecisions ||= [];
+  state.lastSetEvent ||= null;
   state.history ||= [];
   state.undoStack ||= [];
   const existing = new Set(state.players.map((player) => player.id));
@@ -255,6 +257,7 @@ function snapshot(state) {
     tables: state.tables,
     returnGroups: state.returnGroups,
     pendingDecisions: state.pendingDecisions || [],
+    lastSetEvent: state.lastSetEvent || null,
     history: state.history,
   }));
 }
@@ -341,6 +344,7 @@ export function recordSetWinner(state, tableId, side) {
 
   state.undoStack.push(snapshot(state));
   state.undoStack = state.undoStack.slice(-20);
+  state.lastSetEvent = { playerId: side === 'left' ? table.leftPlayerId : table.rightPlayerId, tableId: table.id, createdAt: new Date().toISOString() };
 
   if (side === 'left') table.leftSets += 1;
   else table.rightSets += 1;
@@ -554,12 +558,34 @@ export function declinePendingDecision(state, playerId) {
   return { ok: true, message: `Você saiu da Mesa ${pending.tableNumber}.` };
 }
 
+export function recordOwnSetWinner(state, playerId) {
+  const table = state.tables.find(
+    (item) => item.leftPlayerId === playerId || item.rightPlayerId === playerId,
+  );
+  if (!table) throw new Error('Você não está em uma partida agora.');
+  if (table.status !== 'jogando') throw new Error('A partida ainda não começou.');
+  const side = table.leftPlayerId === playerId ? 'left' : 'right';
+  return recordSetWinner(state, table.id, side);
+}
+
+export function undoOwnLast(state, playerId) {
+  const event = state.lastSetEvent;
+  if (!event || event.playerId !== playerId) {
+    throw new Error('Não há clique seu para desfazer.');
+  }
+  if (Date.now() - new Date(event.createdAt).getTime() > 2 * 60 * 1000) {
+    throw new Error('O prazo para desfazer terminou. Peça ajuda ao administrador.');
+  }
+  return undoLast(state);
+}
+
 export function undoLast(state) {
   const previous = state.undoStack.pop();
   if (!previous) throw new Error('Não há clique para desfazer.');
   state.tables = previous.tables;
   state.returnGroups = previous.returnGroups;
   state.pendingDecisions = previous.pendingDecisions || [];
+  state.lastSetEvent = previous.lastSetEvent || null;
   state.history = previous.history;
   return { ok: true, message: 'Último registro desfeito.' };
 }
