@@ -38,6 +38,10 @@ function makeTable(number) {
     queue: [],
     bothLeaveAfterDecider: false,
     setsToWin: 2,
+    module: 'normal', // normal (jogos nas mesas) | competicao
+    leftPoints: 0,
+    rightPoints: 0,
+    setScores: [],
     lastMessage: 'Mesa livre',
   };
 }
@@ -64,7 +68,13 @@ export function syncDemoPlayers(state) {
   state.lastSetEvent ||= null;
   state.history ||= [];
   state.undoStack ||= [];
-  for (const table of state.tables || []) table.setsToWin ||= 2;
+  for (const table of state.tables || []) {
+    table.setsToWin ||= 2;
+    table.module ||= 'normal';
+    table.leftPoints ||= 0;
+    table.rightPoints ||= 0;
+    table.setScores ||= [];
+  }
   const existing = new Set(state.players.map((player) => player.id));
   for (const [id, name, pin] of DEMO_PLAYERS) {
     if (!existing.has(id)) {
@@ -284,6 +294,10 @@ function finishMatch(state, table, winnerSide) {
     winnerId,
     loserId,
     score,
+    leftSets: table.leftSets,
+    rightSets: table.rightSets,
+    module: table.module || 'normal',
+    setScores: [...(table.setScores || [])],
     bothLeave,
     createdAt: new Date().toISOString(),
   });
@@ -291,6 +305,9 @@ function finishMatch(state, table, winnerSide) {
 
   table.leftSets = 0;
   table.rightSets = 0;
+  table.leftPoints = 0;
+  table.rightPoints = 0;
+  table.setScores = [];
   table.bothLeaveAfterDecider = false;
 
   state.pendingDecisions ||= [];
@@ -645,4 +662,111 @@ export function adminSetSetsToWin(state, tableId, setsToWin) {
   table.setsToWin = clean;
   table.lastMessage = `Formato da ${table.name}: vence quem chegar primeiro a ${clean} ${clean === 1 ? 'set' : 'sets'}.`;
   return { ok: true, message: table.lastMessage };
+}
+
+
+export function adminSetTableModule(state, tableId, module) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (!['normal', 'competicao'].includes(module)) throw new Error('Módulo inválido.');
+  table.module = module;
+  table.leftPoints = 0;
+  table.rightPoints = 0;
+  table.setScores = [];
+  table.lastMessage = module === 'competicao'
+    ? `${table.name} no módulo competição: pontos marcados um a um.`
+    : `${table.name} no módulo jogos nas mesas (rodízio).`;
+  return { ok: true, message: table.lastMessage };
+}
+
+// Módulo competição: árbitro marca ponto a ponto.
+// Set termina com 11 pontos e vantagem mínima de 2 (10 a 10 segue até abrir 2).
+export function recordPoint(state, tableId, side) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (!['left', 'right'].includes(side)) throw new Error('Lado inválido.');
+  if (table.module !== 'competicao') throw new Error('Esta mesa não está no módulo competição.');
+  if (table.status !== 'jogando') throw new Error('Inicie a partida antes de marcar pontos.');
+
+  if (side === 'left') table.leftPoints += 1;
+  else table.rightPoints += 1;
+
+  const mine = side === 'left' ? table.leftPoints : table.rightPoints;
+  const theirs = side === 'left' ? table.rightPoints : table.leftPoints;
+  if (mine >= 11 && mine - theirs >= 2) {
+    table.setScores = [...(table.setScores || []),
+      { left: table.leftPoints, right: table.rightPoints }];
+    const setScore = `${table.leftPoints} a ${table.rightPoints}`;
+    table.leftPoints = 0;
+    table.rightPoints = 0;
+    const result = recordSetWinner(state, tableId, side);
+    return { ...result, setFinished: true, setScore };
+  }
+  table.lastMessage = `Pontos do set: ${table.leftPoints} a ${table.rightPoints}`;
+  return { ok: true, finished: false, setFinished: false,
+    points: `${table.leftPoints} a ${table.rightPoints}` };
+}
+
+export function undoPoint(state, tableId, side) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  if (side === 'left' && table.leftPoints > 0) table.leftPoints -= 1;
+  else if (side === 'right' && table.rightPoints > 0) table.rightPoints -= 1;
+  else throw new Error('Não há ponto para desfazer neste lado do set atual.');
+  table.lastMessage = `Pontos do set: ${table.leftPoints} a ${table.rightPoints}`;
+  return { ok: true, message: 'Ponto desfeito.' };
+}
+
+// Dashboard: vitórias, derrotas, sets e pontos por atleta + confrontos diretos.
+export function computeStats(history = [], players = [], moduleFilter = 'todos') {
+  const rows = new Map(players.map((player) => [player.id, {
+    id: player.id, name: player.name, matches: 0, wins: 0, losses: 0,
+    setsWon: 0, setsLost: 0, pointsWon: 0, pointsLost: 0,
+  }]));
+  const pairs = new Map();
+  const items = history.filter((item) => moduleFilter === 'todos'
+    || (item.module || 'normal') === moduleFilter);
+  for (const item of items) {
+    const leftSets = Number(item.leftSets ?? String(item.score || '0 a 0').split(' a ')[0] ?? 0);
+    const rightSets = Number(item.rightSets ?? String(item.score || '0 a 0').split(' a ')[1] ?? 0);
+    for (const [id, setsWon, setsLost] of [
+      [item.leftId, leftSets, rightSets],
+      [item.rightId, rightSets, leftSets],
+    ]) {
+      if (!rows.has(id)) rows.set(id, { id, name: id, matches: 0, wins: 0, losses: 0,
+        setsWon: 0, setsLost: 0, pointsWon: 0, pointsLost: 0 });
+      const row = rows.get(id);
+      row.matches += 1;
+      row.setsWon += setsWon;
+      row.setsLost += setsLost;
+      if (item.winnerId === id) row.wins += 1; else row.losses += 1;
+    }
+    for (const setScore of item.setScores || []) {
+      const left = rows.get(item.leftId);
+      const right = rows.get(item.rightId);
+      if (left) { left.pointsWon += Number(setScore.left || 0); left.pointsLost += Number(setScore.right || 0); }
+      if (right) { right.pointsWon += Number(setScore.right || 0); right.pointsLost += Number(setScore.left || 0); }
+    }
+    const key = [item.leftId, item.rightId].sort().join('|');
+    if (!pairs.has(key)) pairs.set(key, { aId: item.leftId, bId: item.rightId,
+      matches: 0, aWins: 0, bWins: 0, aSets: 0, bSets: 0 });
+    const pair = pairs.get(key);
+    if (pair.aId === item.leftId) {
+      pair.aSets += leftSets; pair.bSets += rightSets;
+      if (item.winnerId === pair.aId) pair.aWins += 1; else pair.bWins += 1;
+    } else {
+      pair.aSets += rightSets; pair.bSets += leftSets;
+      if (item.winnerId === pair.aId) pair.aWins += 1; else pair.bWins += 1;
+    }
+    pair.matches += 1;
+  }
+  return {
+    totalMatches: items.length,
+    ranking: [...rows.values()].filter((row) => row.matches > 0)
+      .sort((a, b) => b.wins - a.wins || a.losses - b.losses
+        || (b.setsWon - b.setsLost) - (a.setsWon - a.setsLost)
+        || a.name.localeCompare(b.name, 'pt-BR')),
+    pairs: [...pairs.values()].sort((a, b) => b.matches - a.matches),
+    items,
+  };
 }
