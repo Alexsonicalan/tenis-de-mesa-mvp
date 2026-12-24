@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   activeLocation,
   createInitialState,
+  DEMO_PLAYERS,
   identifyPlayer,
   joinQueue,
   leaveQueue,
@@ -20,6 +21,11 @@ function setupMatch(queueIds = []) {
   startMatch(state, 1);
   return state;
 }
+
+// Base de teste com 20 atletas acessíveis por nome + PIN.
+assert.equal(DEMO_PLAYERS.length, 20);
+assert.equal(new Set(DEMO_PLAYERS.map(([, name]) => name)).size, 20);
+assert.equal(new Set(DEMO_PLAYERS.map(([, , pin]) => pin)).size, 20);
 
 // Identificação rápida e token do celular.
 {
