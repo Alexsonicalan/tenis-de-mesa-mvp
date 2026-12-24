@@ -5,6 +5,7 @@ import {
   adminAssignPlayers,
   adminDefineWinner,
   adminRemoveFromQueue,
+  adminSetSetsToWin,
   createInitialState,
   decideContinueQueue,
   declinePendingDecision,
@@ -331,6 +332,18 @@ const service = {
       p_winner_side: winnerSide,
       p_loser_sets: Number(loserSets),
       p_winner_sets: Number(winnerSets),
+    });
+  },
+  async setSetsToWin(table, setsToWin) {
+    requireSupabaseLogin();
+    if (!supabaseConfigured) {
+      const result = adminSetSetsToWin(state, table.id, setsToWin);
+      saveDemoState();
+      return result;
+    }
+    return rpc('admin_set_sets_to_win', {
+      p_table_id: table.id,
+      p_sets_to_win: Number(setsToWin),
     });
   },
   async addToQueue(table, playerId) {
@@ -722,7 +735,17 @@ function manualTableAdmin(table) {
         <h3>${escapeHtml(table.name)}</h3>
         <span class="status ${escapeHtml(table.status)}">${statusLabel(table.status)}</span>
       </div>
-      <p class="muted">Atual: <strong>${escapeHtml(leftName)}</strong> × <strong>${escapeHtml(rightName)}</strong> — sets ${table.leftSets} a ${table.rightSets}</p>
+      <p class="muted">Atual: <strong>${escapeHtml(leftName)}</strong> × <strong>${escapeHtml(rightName)}</strong> — sets ${table.leftSets} a ${table.rightSets} · vence quem chegar primeiro a ${table.setsToWin || 2} sets</p>
+      <div class="form-grid">
+        <strong>Formato da partida nesta mesa</strong>
+        <p class="muted">Sets para vencer: 2 no rodízio melhor de 3; 4 em partida oficial melhor de 7. Quem chegar primeiro a esse número vence — nunca termina 4 a 4.</p>
+        <div class="actions">
+          <label>Sets para vencer
+            <input id="sets-to-win-${table.number}" type="number" min="1" max="7" step="1" value="${table.setsToWin || 2}">
+          </label>
+          <button class="btn secondary" data-action="admin-sets-to-win" data-table="${table.id}">Salvar formato</button>
+        </div>
+      </div>
       <label>Atleta da esquerda
         <select id="manual-left-${table.number}">${playerOptions(table.leftPlayerId)}</select>
       </label>
@@ -999,6 +1022,13 @@ document.addEventListener('click', async (event) => {
     await runAction(() => service.addToQueue(table, playerId));
   } else if (action === 'admin-remove-queue') {
     await runAction(() => service.removeFromQueue(button.dataset.player));
+  } else if (action === 'admin-sets-to-win') {
+    const setsToWin = Number(document.querySelector(`#sets-to-win-${table.number}`)?.value);
+    if (!Number.isInteger(setsToWin) || setsToWin < 1 || setsToWin > 7) {
+      toast('Informe de 1 a 7 sets para vencer.');
+      return;
+    }
+    await runAction(() => service.setSetsToWin(table, setsToWin));
   } else if (action === 'admin-winner') {
     const leftSets = Number(document.querySelector(`#manual-left-sets-${table.number}`)?.value);
     const rightSets = Number(document.querySelector(`#manual-right-sets-${table.number}`)?.value);
