@@ -194,3 +194,32 @@ footer { padding: 0 1rem 2rem; text-align: center; color: var(--muted); }
 .stats-table th, .stats-table td { padding: .55rem .6rem; text-align: center; border-bottom: 1px solid var(--line); }
 .stats-table th:first-child, .stats-table td:first-child { text-align: left; }
 @media (max-width: 720px) { .stat-cards { grid-template-columns: 1fr; } }
+
+
+/* Menu lateral esquerdo */
+body { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: 1fr auto; min-height: 100vh; }
+.sidebar {
+  grid-row: 1 / span 2;
+  position: sticky; top: 0; height: 100vh;
+  display: flex; flex-direction: column; align-items: stretch; gap: 1.2rem;
+  padding: 1.2rem 1rem;
+  background: rgba(4, 26, 66, .95);
+  border-right: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+  overflow-y: auto;
+}
+.sidebar nav { display: flex; flex-direction: column; gap: .35rem; margin: 0; }
+.sidebar nav a { border-radius: 14px; padding: .7rem .9rem; }
+.sidebar .mode-badge { margin-top: auto; text-align: center; white-space: normal; }
+.app { width: 100%; max-width: 1500px; }
+footer { padding: 1rem clamp(1rem, 3vw, 2rem); color: var(--muted); font-size: .85rem; }
+@media (max-width: 820px) {
+  body { grid-template-columns: 1fr; }
+  .sidebar {
+    grid-row: auto; position: sticky; height: auto;
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    border-right: 0; border-bottom: 1px solid var(--line);
+  }
+  .sidebar nav { flex-direction: row; flex-wrap: wrap; }
+  .sidebar .mode-badge { margin-top: 0; }
+}
