@@ -1027,11 +1027,16 @@ function championshipHtml() {
     </section>`;
 }
 
+function renderChampionship() {
+  app.innerHTML = `
+    ${hero('Campeonatos', 'Grupos, chaves e resultados', 'Crie e salve campeonatos pelas regras da CBTM, lance os resultados e acompanhe classificação e chave até o campeão. Os jogos normais do rodízio ficam nas abas TV, Controle, Fila e Administração.')}
+    ${championshipHtml()}`;
+}
+
 function renderAdmin() {
   const history = state.history || [];
   app.innerHTML = `
-    ${hero('Administração simples', 'Clube e configurações', 'Escolha os atletas de cada mesa, defina quem ganhou e quem perdeu, cadastre jogadores e ajuste as regras.')}
-    ${championshipHtml()}
+    ${hero('Jogos normais', 'Administração das mesas', 'Escolha os atletas de cada mesa, defina quem ganhou e quem perdeu, cadastre jogadores e ajuste as regras do rodízio. Campeonatos ficam na aba Campeonato.')}
     ${dashboardHtml(history)}
     <section class="panel" style="margin-bottom:1rem">
       <h2>Montar mesas e definir resultado</h2>
@@ -1176,27 +1181,28 @@ function render() {
   const { path, params } = route();
   document.querySelectorAll('[data-route]').forEach((link) => {
     link.classList.toggle('active', link.dataset.route === path);
-    if (link.dataset.route === 'admin') {
+    if (link.dataset.route === 'admin' || link.dataset.route === 'campeonato') {
       link.hidden = supabaseConfigured && !state.viewerIsAdmin;
     }
   });
   const remembered = rememberedPlayer();
   const pending = remembered ? pendingDecisionFor(state, remembered.id) : null;
-  if (pending && !['admin', 'controle', 'login'].includes(path)) {
+  if (pending && !['admin', 'campeonato', 'controle', 'login'].includes(path)) {
     renderDecisionPrompt(remembered, pending);
     return;
   }
   if (!pending) showOtherTables = false;
-  if (remembered && !pending && !['admin', 'controle', 'login'].includes(path)) {
+  if (remembered && !pending && !['admin', 'campeonato', 'controle', 'login'].includes(path)) {
     if (renderOwnMatch(remembered)) return;
   }
   confirmOwnWin = false;
   if (path === 'login') renderLogin();
-  else if ((path === 'controle' || path === 'admin') && supabaseConfigured && !state.viewerIsAdmin) {
+  else if ((path === 'controle' || path === 'admin' || path === 'campeonato') && supabaseConfigured && !state.viewerIsAdmin) {
     pendingAdminRoute = path;
     renderLogin();
   } else if (path === 'controle') renderControl();
   else if (path === 'fila') renderQueue(params);
+  else if (path === 'campeonato') renderChampionship();
   else if (path === 'admin') renderAdmin();
   else renderTv();
 }
