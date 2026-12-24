@@ -37,6 +37,7 @@ function makeTable(number) {
     status: 'livre', // livre | aguardando | chamados | jogando
     queue: [],
     bothLeaveAfterDecider: false,
+    setsToWin: 2,
     lastMessage: 'Mesa livre',
   };
 }
@@ -63,6 +64,7 @@ export function syncDemoPlayers(state) {
   state.lastSetEvent ||= null;
   state.history ||= [];
   state.undoStack ||= [];
+  for (const table of state.tables || []) table.setsToWin ||= 2;
   const existing = new Set(state.players.map((player) => player.id));
   for (const [id, name, pin] of DEMO_PLAYERS) {
     if (!existing.has(id)) {
@@ -352,15 +354,16 @@ export function recordSetWinner(state, tableId, side) {
   else table.rightSets += 1;
 
   const winnerSets = side === 'left' ? table.leftSets : table.rightSets;
-  if (table.leftSets === 1 && table.rightSets === 1) {
+  const setsToWin = Math.max(1, Number(table.setsToWin || 2));
+  if (setsToWin > 1 && table.leftSets === setsToWin - 1 && table.rightSets === setsToWin - 1) {
     table.bothLeaveAfterDecider = table.queue.length >= Number(state.settings.queueThreshold || 2);
     table.lastMessage = table.bothLeaveAfterDecider
-      ? '1 a 1: haverá set decisivo e depois os dois sairão'
-      : '1 a 1: set decisivo';
-    return { ok: true, finished: false, score: '1 a 1', bothLeaveAfterDecider: table.bothLeaveAfterDecider };
+      ? `${table.leftSets} a ${table.rightSets}: haverá set decisivo e depois os dois sairão`
+      : `${table.leftSets} a ${table.rightSets}: set decisivo`;
+    return { ok: true, finished: false, score: `${table.leftSets} a ${table.rightSets}`, bothLeaveAfterDecider: table.bothLeaveAfterDecider };
   }
 
-  if (winnerSets >= 2) {
+  if (winnerSets >= setsToWin) {
     const result = finishMatch(state, table, side);
     return { ok: true, finished: true, ...result };
   }
@@ -629,4 +632,17 @@ export function resetDemo(state) {
   const fresh = createInitialState();
   Object.assign(state, fresh);
   return state;
+}
+
+
+export function adminSetSetsToWin(state, tableId, setsToWin) {
+  const table = tableById(state, tableId);
+  if (!table) throw new Error('Mesa não encontrada.');
+  const clean = Number(setsToWin);
+  if (!Number.isInteger(clean) || clean < 1 || clean > 7) {
+    throw new Error('Informe de 1 a 7 sets para vencer.');
+  }
+  table.setsToWin = clean;
+  table.lastMessage = `Formato da ${table.name}: vence quem chegar primeiro a ${clean} ${clean === 1 ? 'set' : 'sets'}.`;
+  return { ok: true, message: table.lastMessage };
 }
